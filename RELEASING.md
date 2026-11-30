@@ -42,16 +42,30 @@ attach `dist/root-files-1.0.0-release.apk`. Keep "release" in the file name.
 ShizuStore lists what is in [awesome-shizuku](https://github.com/timschneeb/awesome-shizuku) and
 downloads the app from your GitHub release. After step 3, send a pull request adding this line to
 its README under **File management**, in alphabetical order
-([contribution guide](https://github.com/timschneeb/awesome-shizuku/blob/master/CONTRIBUTING.md)):
+([contribution guide](https://github.com/timschneeb/awesome-shizuku/blob/master/CONTRIBUTING.md),
+ready-to-use checklist in `release/shizustore/submission.md`):
 
 ```
 * [Root Files](https://github.com/revdfdev/RootFiles) - Tabbed file manager with root and Shizuku access, archives, network shares and custom themes `GPL-3.0-or-later`
 ```
 
-The store reads the icon from the app, the description from `README.md` and the pictures from
-`fastlane/`. A new entry appears after the store has checked it.
+The store reads the icon from the app, the description from `README.md`, the changelog from your
+GitHub release notes, and the pictures from `fastlane/`. A new entry appears after the store has
+checked it.
 
-## 5. F-Droid
+## 5. IzzyOnDroid
+
+[IzzyOnDroid](https://apt.izzysoft.de/fdroid/) is an F-Droid-compatible repository that takes the
+signed APK from your GitHub release and syncs metadata directly from `fastlane/metadata/android/`.
+
+After step 3 (once the `v1.0.0` GitHub release with `root-files-1.0.0-release.apk` is live):
+
+1. Open a new app inclusion issue at <https://codeberg.org/IzzyOnDroid/repo/issues>.
+2. Paste the template from `release/izzyondroid/submission.md`.
+3. Answer any reviewer questions. Once accepted, IzzyOnDroid tracks new GitHub release tags and
+   `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` automatically.
+
+## 6. F-Droid
 
 F-Droid builds the app from your source and signs it with its own key, so its version can't update
 a GitHub install (or the reverse).
@@ -63,9 +77,6 @@ maintain apps there. Then:
 1. Fork <https://gitlab.com/fdroid/fdroiddata>.
 2. Copy `release/fdroid/io.github.revdfdev.rootfiles.yml` into its `metadata/` folder.
 3. Open a merge request and answer the reviewers.
-
-[IzzyOnDroid](https://apt.izzysoft.de/fdroid/) is another F-Droid-compatible repository that takes
-the APK from your GitHub release.
 
 ## Later versions
 
