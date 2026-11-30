@@ -12,6 +12,11 @@ Free software: no ads, no tracking, no account.
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="24%" alt="The side menu">
 </p>
 
+## Download
+
+- **[GitHub Releases](https://github.com/revdfdev/RootFiles/releases/latest)** — download the latest signed APK directly
+- **[Get it on Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.revdfdev.rootfiles%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Frevdfdev%2FRootFiles%22%2C%22author%22%3A%22revdfdev%22%2C%22name%22%3A%22Root%20Files%22%7D)** — one-click install and automatic updates via [Obtainium](https://github.com/ImranR98/Obtainium)
+
 ## Features
 
 **Files**
