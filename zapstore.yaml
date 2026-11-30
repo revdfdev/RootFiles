@@ -1,0 +1,4 @@
+repository: https://github.com/revdfdev/rootfiles
+metadata_sources:
+    - fastlane
+    - github
