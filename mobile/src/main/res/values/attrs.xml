@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="rfAppBar" format="color" />
+    <attr name="rfOnAppBar" format="color" />
+    <attr name="rfBorder" format="color" />
+    <attr name="rfBorderWidth" format="dimension" />
+    <attr name="rfRadiusBox" format="dimension" />
+    <attr name="rfRadiusField" format="dimension" />
+    <attr name="rfRadiusSelector" format="dimension" />
+    <attr name="rfInfo" format="color" />
+    <attr name="rfSuccess" format="color" />
+    <attr name="rfWarning" format="color" />
+    <attr name="rfAccent" format="color" />
+    <attr name="rfSelected" format="color" />
+</resources>

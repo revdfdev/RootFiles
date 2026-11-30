@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="tab_mode_labels">
+        <item>Always</item>
+        <item>Never</item>
+        <item>Only while swiping</item>
+    </string-array>
+    <string-array name="tab_mode_values">
+        <item>visible</item>
+        <item>hidden</item>
+        <item>auto</item>
+    </string-array>
+    <string-array name="tab_size_labels">
+        <item>Compact</item>
+        <item>Standard</item>
+        <item>Tall</item>
+    </string-array>
+    <string-array name="tab_size_values">
+        <item>small</item>
+        <item>medium</item>
+        <item>large</item>
+    </string-array>
+    <string-array name="folder_colour_labels">
+        <item>Follow the theme</item>
+        <item>Slate</item>
+        <item>Charcoal</item>
+        <item>Silver</item>
+        <item>Amber</item>
+        <item>Sky</item>
+        <item>Coral</item>
+        <item>Snow</item>
+        <item>Theme, second colour</item>
+        <item>Theme, highlight colour</item>
+    </string-array>
+    <string-array name="folder_colour_values">
+        <item>default</item>
+        <item>grey</item>
+        <item>charcoal</item>
+        <item>silver</item>
+        <item>yellow</item>
+        <item>blue</item>
+        <item>red</item>
+        <item>white</item>
+        <item>theme_second</item>
+        <item>theme_highlight</item>
+    </string-array>
+    <string-array name="info_mode_labels">
+        <item>Free space</item>
+        <item>Storage device</item>
+    </string-array>
+    <string-array name="info_mode_values">
+        <item>0</item>
+        <item>1</item>
+    </string-array>
+</resources>

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Colours of a theme the person made. The values here are replaced while the app runs. -->
+<resources>
+    <color name="rf_custom_background">#FF0A1018</color>
+    <color name="rf_custom_surface">#FF101822</color>
+    <color name="rf_custom_primary">#FF22D3EE</color>
+    <color name="rf_custom_on_primary">#FF06141A</color>
+    <color name="rf_custom_secondary">#FF38BDF8</color>
+    <color name="rf_custom_on_secondary">#FF06141A</color>
+    <color name="rf_custom_text">#FFE0EEF8</color>
+    <color name="rf_custom_text_second">#B4E0EEF8</color>
+    <color name="rf_custom_text_faint">#80E0EEF8</color>
+    <color name="rf_custom_border">#38E0EEF8</color>
+    <color name="rf_custom_highlight">#2822D3EE</color>
+    <color name="rf_custom_selected">#3022D3EE</color>
+
+    <style name="ThemeOverlay.RF.Custom" parent="">
+        <item name="colorPrimary">@color/rf_custom_primary</item>
+        <item name="colorPrimaryVariant">@color/rf_custom_primary</item>
+        <item name="colorOnPrimary">@color/rf_custom_on_primary</item>
+        <item name="colorPrimaryDark">@color/rf_custom_surface</item>
+        <item name="colorSecondary">@color/rf_custom_secondary</item>
+        <item name="colorSecondaryVariant">@color/rf_custom_secondary</item>
+        <item name="colorOnSecondary">@color/rf_custom_on_secondary</item>
+        <item name="colorAccent">@color/rf_custom_primary</item>
+        <item name="colorSurface">@color/rf_custom_surface</item>
+        <item name="colorOnSurface">@color/rf_custom_text</item>
+        <item name="android:colorBackground">@color/rf_custom_background</item>
+        <item name="colorOnBackground">@color/rf_custom_text</item>
+        <item name="colorBackgroundFloating">@color/rf_custom_surface</item>
+        <item name="android:textColorPrimary">@color/rf_custom_text</item>
+        <item name="android:textColorSecondary">@color/rf_custom_text_second</item>
+        <item name="android:textColorTertiary">@color/rf_custom_text_faint</item>
+        <item name="android:textColorHint">@color/rf_custom_text_faint</item>
+        <item name="colorControlNormal">@color/rf_custom_text_second</item>
+        <item name="colorControlHighlight">@color/rf_custom_highlight</item>
+        <item name="rfAppBar">@color/rf_custom_surface</item>
+        <item name="rfOnAppBar">@color/rf_custom_text</item>
+        <item name="rfBorder">@color/rf_custom_border</item>
+        <item name="rfAccent">@color/rf_custom_secondary</item>
+        <item name="rfSelected">@color/rf_custom_selected</item>
+        <item name="android:navigationBarColor">@color/rf_custom_surface</item>
+    </style>
+</resources>

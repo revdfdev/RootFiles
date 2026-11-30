@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A thin line down the open edge, so the drawer stands apart even on pure black themes. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape><solid android:color="?attr/rfBorder" /></shape>
+    </item>
+    <item android:right="1dp">
+        <shape><solid android:color="?attr/colorSurface" /></shape>
+    </item>
+</layer-list>

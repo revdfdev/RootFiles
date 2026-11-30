@@ -1,0 +1,1 @@
+File manager with root and Shizuku access, archives, shares and custom themes

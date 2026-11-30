@@ -1,0 +1,35 @@
+Root Files is a simple, tabbed file manager. No ads, no tracking, no account.
+
+<b>Files</b>
+<ul>
+<li>Tabs, detailed, simple and icon views</li>
+<li>Copy, move, delete, rename, create, share; long operations run in the background</li>
+<li>Find files with wildcards, sorting, saved places, home screen shortcuts</li>
+<li>Properties and permissions</li>
+</ul>
+
+<b>Archives and viewers</b>
+<ul>
+<li>Create zip and tar files in the current folder; extract to any folder; browse zip, tar, 7z and rar (password-protected rar files are not supported)</li>
+<li>Text editor with search and backup copies</li>
+<li>SQLite database viewer</li>
+</ul>
+
+<b>Network and drives</b>
+<ul>
+<li>Windows/Samba shares (SMB 2 and 3), SD cards and USB drives</li>
+</ul>
+
+<b>Root and Shizuku (both optional)</b>
+<ul>
+<li>With root: protected folders, owners, security contexts, remounting, links, scripts</li>
+<li>With Shizuku: other apps' Android/data and Android/obb folders, /data/local/tmp, scripts with shell rights</li>
+</ul>
+
+<b>Themes</b>
+<ul>
+<li>26 themes, including a cyan collection</li>
+<li>Make your own from five colours (Android 11 and later)</li>
+</ul>
+
+Root access can damage a system. Keep backups.

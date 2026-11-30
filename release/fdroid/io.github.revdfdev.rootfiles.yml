@@ -1,0 +1,24 @@
+Categories:
+  - System
+License: GPL-3.0-or-later
+SourceCode: https://github.com/revdfdev/RootFiles
+IssueTracker: https://github.com/revdfdev/RootFiles/issues
+Changelog: https://github.com/revdfdev/RootFiles/releases
+
+AutoName: Root Files
+
+RepoType: git
+Repo: https://github.com/revdfdev/RootFiles.git
+
+Builds:
+  - versionName: 1.0.0
+    versionCode: 1
+    commit: v1.0.0
+    subdir: mobile
+    gradle:
+      - yes
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.0.0
+CurrentVersionCode: 1

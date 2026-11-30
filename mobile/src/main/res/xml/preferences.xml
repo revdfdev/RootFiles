@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <PreferenceCategory app:title="Appearance" app:iconSpaceReserved="false">
+        <Preference app:key="theme_chooser" app:title="Theme" app:iconSpaceReserved="false" />
+        <ListPreference app:key="look.folderColour" app:title="Colour of folders" app:defaultValue="default" android:entries="@array/folder_colour_labels" android:entryValues="@array/folder_colour_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="tabs.show" app:title="Tab strip" app:defaultValue="visible" android:entries="@array/tab_mode_labels" android:entryValues="@array/tab_mode_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+        <ListPreference app:key="tabs.height" app:title="Tab height" app:defaultValue="medium" android:entries="@array/tab_size_labels" android:entryValues="@array/tab_size_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="What lists show" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="list.hidden" app:title="Dot files" app:defaultValue="true" app:summaryOn="Files whose names begin with a dot appear" app:summaryOff="Files whose names begin with a dot stay out of sight" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="list.previews" app:title="Previews" app:defaultValue="true" app:summaryOn="Pictures, videos and apps show their own image" app:summaryOff="Every file shows a type symbol" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="list.shortSizes" app:title="Short sizes" app:defaultValue="true" app:summaryOn="For example 1.5 MB" app:summaryOff="Exact number of bytes" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="list.foldersFirst" app:title="Folders on top" app:defaultValue="false" app:summaryOn="Folders come before files" app:summaryOff="Folders and files are sorted together" app:iconSpaceReserved="false" />
+        <ListPreference app:key="list.infoLine" app:title="Line above the list" app:defaultValue="0" android:entries="@array/info_mode_labels" android:entryValues="@array/info_mode_values" app:useSimpleSummaryProvider="true" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="Buttons and touch" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="tools.addButton" app:title="Round add button" app:defaultValue="true" app:summaryOn="Shown over the list" app:summaryOff="Hidden" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="tools.addInMenu" app:title="Add from the top menu" app:defaultValue="false" app:summaryOn="The ⋮ menu can also add folders, files and tabs" app:summaryOff="Adding is done with the round button or side menu" app:iconSpaceReserved="false" />
+        <SwitchPreferenceCompat app:key="tools.holdOpensMenu" app:title="Touch and hold" app:defaultValue="false" app:summaryOn="Opens a list of actions" app:summaryOff="Starts selecting" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="Folders and access" app:iconSpaceReserved="false">
+        <EditTextPreference app:key="storage.cardPath" app:title="Memory card folder" app:iconSpaceReserved="false" />
+        <Preference app:key="shizuku" app:title="Shizuku" app:persistent="false" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="Opening the app" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat app:key="start.restoreFolders" app:title="Continue where I was" app:defaultValue="true" app:summaryOn="Each tab opens in its last folder" app:summaryOff="Each tab opens in its start folder" app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+</PreferenceScreen>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- The provider is private: another app only gets the one file we hand it. -->
+    <root-path name="device" path="." />
+    <cache-path name="cache" path="." />
+</paths>

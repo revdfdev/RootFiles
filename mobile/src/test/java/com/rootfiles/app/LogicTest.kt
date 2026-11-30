@@ -1,0 +1,227 @@
+package com.rootfiles.app
+
+import com.rootfiles.app.fs.ArchiveFs
+import com.rootfiles.app.fs.EntryComparator
+import com.rootfiles.app.fs.FileEntry
+import com.rootfiles.app.fs.Format
+import com.rootfiles.app.fs.Ids
+import com.rootfiles.app.theme.Colours
+import com.rootfiles.app.fs.KnownFolders
+import com.rootfiles.app.fs.Mounts
+import com.rootfiles.app.fs.Paths
+import com.rootfiles.app.fs.SortOrder
+import com.rootfiles.app.ops.ArchiveKind
+import com.rootfiles.app.shell.LsParser
+import com.rootfiles.app.shell.Root
+import com.rootfiles.app.shell.ShellSession
+import com.rootfiles.app.shell.quote
+import com.rootfiles.app.ui.PropertiesDialogs
+import com.rootfiles.app.ui.Search
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class LogicTest {
+    // --- listing ------------------------------------------------------------------------
+
+    @Test fun parsesAndroidListing() {
+        val lines = listOf(
+            "total 120",
+            "drwxrwx--x   4 system cache       4096 2009-01-01 05:30 cache",
+            "lrw-r--r--   1 root   root          11 2009-01-01 05:30 bin -> /system/bin",
+            "-rwsr-x---   1 root   shell      12345 2024-05-02 10:11:12 su",
+            "crw-rw-rw-   1 root   root      1,   3 2024-05-02 10:00 null",
+            "-rw-r--r--   1 u0_a12 u0_a12         0 2024-05-02 10:00 two  spaces --x",
+            "ls: ./secret: Permission denied",
+        )
+        val entries = LsParser.parse(lines, "/dev")
+        assertEquals(listOf("cache", "bin", "su", "null", "two  spaces --x"), entries.map { it.name })
+        assertTrue(entries[0].isDir)
+        assertEquals("rwxrwx--x", entries[0].perms)
+        assertEquals("/system/bin", entries[1].linkTarget)
+        assertEquals("/dev/bin", entries[1].path)
+        assertEquals(12345L, entries[2].size)
+        assertEquals("rwsr-x---", entries[2].perms)
+        assertEquals(-1L, entries[3].size)
+        assertEquals("/dev/two  spaces --x", entries[4].path)
+        assertEquals("u0_a12", entries[4].owner)
+    }
+
+    @Test fun parsesListingOfASinglePath() {
+        val e = LsParser.parseLine("-rw-r--r-- 1 root root 5 2024-05-02 10:00 /system/build.prop", "/system")!!
+        assertEquals("build.prop", e.name)
+        assertEquals("/system/build.prop", e.path)
+    }
+
+    // --- shell (run against this computer's /bin/sh) --------------------------------------
+
+    @Test fun shellSeparatesOutputErrorsAndExitCode() {
+        assumeTrue(File("/bin/sh").exists())
+        val shell = ShellSession(listOf("/bin/sh"), timeoutMillis = 10_000)
+        val a = shell.run("echo one; echo two; echo oops >&2; false")
+        assertEquals(listOf("one", "two"), a.out)
+        assertEquals(listOf("oops"), a.err)
+        assertEquals(1, a.code)
+        // no newline at the end, and a command that tries to read the input
+        val b = shell.run("printf 'three'; cat")
+        assertEquals(listOf("three"), b.out)
+        assertEquals(0, b.code)
+        val c = shell.run("printf 'a\\n\\n'")
+        assertEquals(listOf("a", ""), c.out)
+        shell.close()
+    }
+
+    @Test fun quotingKeepsEveryCharacter() {
+        assumeTrue(File("/bin/sh").exists())
+        val folder = Files.createTempDirectory("rf").toFile()
+        val nasty = "it's \$HOME `id` \"q\" ; & *.txt"
+        val shell = ShellSession(listOf("/bin/sh"), timeoutMillis = 10_000)
+        val target = File(folder, nasty).path
+        assertTrue(shell.run("touch ${quote(target)}").ok)
+        assertEquals(listOf(nasty), folder.list()!!.toList())
+        assertEquals(listOf(nasty), shell.run("echo ${quote(nasty)}").out)
+        shell.close()
+        folder.deleteRecursively()
+    }
+
+    @Test fun permissionCommandsRunAsWritten() {
+        assumeTrue(File("/bin/sh").exists())
+        val folder = Files.createTempDirectory("rf").toFile()
+        val inner = File(folder, "in ner").apply { mkdir() }
+        val file = File(inner, "f").apply { writeText("x") }
+        val shell = ShellSession(listOf("/bin/sh"), timeoutMillis = 10_000)
+        assertTrue(shell.run(PropertiesDialogs.chmodScript(folder.path, Format.mode("rwxr-x---"), true, true)).ok)
+        assertEquals("750", shell.run("stat -c %a ${quote(inner.path)}").out.single())
+        assertEquals("640", shell.run("stat -c %a ${quote(file.path)}").out.single())
+        shell.close()
+        folder.deleteRecursively()
+    }
+
+    @Test fun ownerCommandUsesThePosixForm() {
+        assertEquals("chown -R 'system:shell' '/a b'", PropertiesDialogs.chownScript("/a b", "system", "shell", true))
+    }
+
+    // --- formatting and sorting -------------------------------------------------------------
+
+    @Test fun permissionsRoundTrip() {
+        for (mode in listOf(0, 420, 493, 511, 2541, 1517, 1023, 4095)) {
+            assertEquals(mode, Format.mode(Format.perms(mode)))
+        }
+        assertEquals("rwsr-xr-x", Format.perms("4755".toInt(8)))
+        assertEquals("rwxrwxrwt", Format.perms("1777".toInt(8)))
+        assertEquals("644", Format.octal("644".toInt(8)))
+        assertEquals("4755", Format.octal("4755".toInt(8)))
+    }
+
+    @Test fun androidUserNames() {
+        assertEquals("root", Ids.name(0))
+        assertEquals("media_rw", Ids.name(1023))
+        assertEquals("u0_a219", Ids.name(10219))
+        assertEquals("u10_a5", Ids.name(1_010_005))
+        assertEquals("all_a7", Ids.name(50007))
+        for (id in listOf(0, 1023, 2000, 10219, 1_010_005, 50007)) assertEquals(id, Ids.number(Ids.name(id)))
+    }
+
+    private fun e(name: String, dir: Boolean = false, size: Long = 0, time: Long = 0) =
+        FileEntry(name, "/x/$name", dir, size, time)
+
+    private val files = listOf(e("b.txt", size = 5, time = 3), e("Zed", true, -1, 1), e("a.zip", size = 9, time = 2), FileEntry.parent("/"))
+
+    private fun sorted(order: SortOrder, foldersFirst: Boolean) =
+        files.sortedWith(EntryComparator(order, foldersFirst)).map { it.name }
+
+    @Test fun sorting() {
+        assertEquals(listOf("..", "a.zip", "b.txt", "Zed"), sorted(SortOrder.NAME_ASC, false))
+        assertEquals(listOf("..", "Zed", "a.zip", "b.txt"), sorted(SortOrder.NAME_ASC, true))
+        assertEquals(listOf("..", "Zed", "b.txt", "a.zip"), sorted(SortOrder.NAME_DESC, true))
+        assertEquals(listOf("..", "Zed", "a.zip", "b.txt"), sorted(SortOrder.DATE_ASC, false))
+        assertEquals(listOf("..", "Zed", "b.txt", "a.zip"), sorted(SortOrder.SIZE_ASC, false))
+        assertEquals(listOf("..", "a.zip", "b.txt", "Zed"), sorted(SortOrder.SIZE_DESC, false))
+        assertEquals(listOf("..", "Zed", "a.zip", "b.txt"), sorted(SortOrder.SIZE_DESC, true))
+        // by type: folders, then names without an ending, then endings
+        assertEquals(
+            listOf("zz", "aa", "b.a"),
+            listOf(e("b.a"), e("aa"), e("zz", true)).sortedWith(EntryComparator(SortOrder.TYPE_ASC, false)).map { it.name },
+        )
+    }
+
+    // --- paths, mounts, archives, search ------------------------------------------------------
+
+    @Test fun parents() {
+        assertNull(Paths.parent("/"))
+        assertEquals("/", Paths.parent("/system"))
+        assertEquals("/a/b", Paths.parent("/a/b/c/"))
+        assertNull(Paths.parent("smb://id/share"))
+        assertEquals("smb://id/share", Paths.parent("smb://id/share/dir"))
+        assertEquals("/sd", Paths.parent("arc:///sd/a.zip!/"))
+        assertEquals("arc:///sd/a.zip!/", Paths.parent("arc:///sd/a.zip!/dir"))
+        assertEquals("arc:///sd/a.zip!/dir", Paths.parent("arc:///sd/a.zip!/dir/f"))
+        assertEquals("/sd/a.zip" to "dir/f", Paths.splitArchive("arc:///sd/a.zip!/dir/f"))
+        assertTrue(Paths.isWithin("/a/b", "/a"))
+        assertFalse(Paths.isWithin("/ab", "/a"))
+        assertFalse(Paths.isValidName(".."))
+        assertFalse(Paths.isValidName("a/b"))
+    }
+
+    @Test fun mountsPickTheLongestPoint() {
+        val mounts = Mounts.parse(
+            listOf(
+                "/dev/root / ext4 ro,seclabel 0 0",
+                "/dev/block/dm-1 /system ext4 ro 0 0",
+                "/dev/block/dm-9 /data f2fs rw,noatime 0 0",
+                "/dev/x /mnt/my\\040card vfat rw 0 0",
+            ),
+        )
+        assertEquals("/system", Mounts.find("/system/etc", mounts)!!.point)
+        assertEquals("/", Mounts.find("/sbin", mounts)!!.point)
+        assertFalse(Mounts.find("/data/app", mounts)!!.readOnly)
+        assertEquals("/mnt/my card", Mounts.find("/mnt/my card/f", mounts)!!.point)
+        assertEquals("mount -o rw,remount '/system'", Mounts.remountCommand(mounts[1], true))
+        val data = Mounts.find("/data", mounts)!!
+        assertFalse(Mounts.offersRemount(data, emptySet()))
+        assertTrue(Mounts.offersRemount(data, setOf("/data")))
+        assertTrue(Mounts.offersRemount(mounts[1], emptySet()))
+        val kernel = Mounts.parse(listOf("proc /proc proc rw 0 0", "x /sys sysfs rw 0 0", "/dev/y /data f2fs rw 0 0"))
+        assertEquals(listOf("/proc", "/sys"), Mounts.kernelPoints(kernel))
+    }
+
+    @Test fun archiveNamesCannotEscape() {
+        assertEquals("a/b", ArchiveFs.safeName("./a//b/"))
+        assertNull(ArchiveFs.safeName("../etc/passwd"))
+        assertNull(ArchiveFs.safeName("a/../../b"))
+        assertEquals("etc/passwd", ArchiveFs.safeName("/etc/passwd"))
+        assertEquals("a/b", ArchiveFs.safeName("a\\b"))
+        assertEquals(ArchiveKind.TAR, ArchiveKind.of("x.TAR.GZ"))
+        assertEquals("backup", ArchiveKind.baseName("backup.tar.gz"))
+    }
+
+    @Test fun hiddenFoldersAreNamedFromMountPoints() {
+        val paths = listOf("/", "/system", "/system/vendor", "/data", "/proc", "/storage/emulated", "/sdcard")
+        assertEquals(listOf("data", "proc", "sdcard", "storage", "system"), KnownFolders.topNames(paths))
+    }
+
+    @Test fun themeColours() {
+        assertEquals(0xFF22D3EE.toInt(), Colours.parse(" #22d3ee "))
+        assertNull(Colours.parse("#22D3E"))
+        assertNull(Colours.parse("#-2D3EE"))
+        assertEquals("#22D3EE", Colours.hex(0xFF22D3EE.toInt()))
+        assertEquals(21.0, Colours.contrast(0xFFFFFFFF.toInt(), 0xFF000000.toInt()), 0.01)
+        assertTrue(Colours.isDark(0xFF000000.toInt()))
+        assertFalse(Colours.isDark(0xFF22D3EE.toInt()))
+    }
+
+    @Test fun searchWildcards() {
+        assertTrue(Search.matcher("port")("Report.pdf"))
+        assertTrue(Search.matcher("*.PDF")("report.pdf"))
+        assertFalse(Search.matcher("*.pdf")("report.pdf.bak"))
+        assertTrue(Search.matcher("a?c(1)*")("abc(1).txt"))
+        assertTrue(Search.skipped("/sys/class", listOf("/proc", "/sys")))
+        assertFalse(Search.skipped("/system", listOf("/proc", "/sys")))
+        assertEquals("/a/c", Search.resolved(FileEntry("l", "/a/b/l", true, linkTarget = "../c")))
+    }
+}

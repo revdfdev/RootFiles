@@ -1,0 +1,17 @@
+# build output and this computer's settings
+.gradle/
+.kotlin/
+build/
+*/build/
+dist/
+local.properties
+emulator.log
+__pycache__/
+
+# signing keys must never be published
+*.jks
+*.keystore
+keystore.properties
+
+# test screenshots, kept local only
+shots/

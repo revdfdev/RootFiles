@@ -1,0 +1,1 @@
+First release: tabbed file manager with root and Shizuku access, archives, network shares, text and database viewers, and custom themes.
