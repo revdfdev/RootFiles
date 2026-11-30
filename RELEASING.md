@@ -1,14 +1,5 @@
 # Releasing
 
-## Before the first release (check these yourself)
-
-1. **Theme colours.** Many themes come from the theme list of a company app (Modern, Paper and
-   Glass among them were the company's own). Work made as an employee normally belongs to the
-   employer, even if you wrote it. Get your employer's written permission, or remove those themes.
-2. **Names.** Monokai, Dracula, Solarized and One Dark Pro are names of other people's colour
-   schemes. Also check that nobody else's app or trademark is already called "Root Files".
-3. **Application ID** `io.github.revdfdev.rootfiles` is fixed once published.
-
 ## 1. Publish the source
 
 Run inside this folder:
