@@ -1037,15 +1037,15 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }) { result ->
             if (Session.tab?.path != path) return@background
             val (mount, space) = result.getOrNull() ?: (null to null)
-            val state = if (mount?.readOnly == true) "read-only" else "can be changed"
+            val state = if (mount?.readOnly == true) "r/o" else "r/w"
             views.info.text = when {
-                mode != "0" -> mount?.let { "${it.device} · $state" }.orEmpty()
-                space != null -> "${Format.size(space.second)} free of ${Format.size(space.first + space.second)} · $state"
-                else -> state.replaceFirstChar { it.uppercase() }
+                mode != "0" -> mount?.let { "${it.device}, $state" }.orEmpty()
+                space != null -> "${Format.size(space.first)} used, ${Format.size(space.second)} free, $state"
+                else -> state
             }
             shownMount = mount
             views.mount.isVisible = Root.isRoot && mount != null && Mounts.offersRemount(mount, Prefs.openedMounts)
-            views.mount.text = if (mount?.readOnly == true) "Allow changes" else "Make read-only"
+            views.mount.text = if (mount?.readOnly == true) "Mount R/W" else "Mount R/O"
         }
     }
 
