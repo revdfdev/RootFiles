@@ -40,7 +40,8 @@ object SmbFs : FileSystem {
         val auth = if (server.user.isEmpty()) {
             AuthenticationContext.guest()
         } else {
-            AuthenticationContext(server.user, server.password.toCharArray(), server.domain)
+            val password = server.password ?: throw IOException("Enter the password for ${server.name} again (Edit the server)")
+            AuthenticationContext(server.user, password.toCharArray(), server.domain)
         }
         val share = guard { client.connect(server.host).authenticate(auth).connectShare(shareName) }
         if (share !is DiskShare) throw IOException("This share type is not supported")

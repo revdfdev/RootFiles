@@ -17,7 +17,8 @@ data class Server(
     val share: String,
     val domain: String,
     val user: String,
-    val password: String,
+    /** Null when the saved password can no longer be read and has to be entered again. */
+    val password: String?,
 ) {
     val path get() = "smb://$id/$share"
 
@@ -43,6 +44,8 @@ object Store {
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("store", Context.MODE_PRIVATE)
+        // earlier versions kept server passwords as plain text
+        if (read("servers") { it.has("password") }.any { it }) saveServers(servers())
     }
 
     private fun <T> read(key: String, map: (JSONObject) -> T): List<T> {
@@ -65,13 +68,28 @@ object Store {
     fun servers(): List<Server> = read("servers") {
         Server(
             it.getString("id"), it.getString("name"), it.getString("host"), it.getString("share"),
-            it.optString("domain"), it.optString("user"), it.optString("password"),
+            it.optString("domain"), it.optString("user"), password(it),
         )
     }
 
-    fun saveServers(list: List<Server>) = write("servers", list) {
-        JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("share", it.share)
-            .put("domain", it.domain).put("user", it.user).put("password", it.password)
+    private fun password(server: JSONObject): String? = when {
+        server.has("password") -> server.getString("password")
+        server.has("secret") -> Secrets.open(server.getString("secret"))
+        else -> ""
+    }
+
+    fun saveServers(list: List<Server>) {
+        // a password that can no longer be read keeps its sealed form until it is entered again
+        val sealed = read("servers") { it.getString("id") to it.optString("secret") }.toMap()
+        write("servers", list) {
+            val secret = when {
+                it.password == null -> sealed[it.id]?.takeIf { s -> s.isNotEmpty() }
+                it.password.isEmpty() -> null
+                else -> Secrets.seal(it.password)
+            }
+            JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("share", it.share)
+                .put("domain", it.domain).put("user", it.user).put("secret", secret)
+        }
     }
 
     fun themes(): List<CustomTheme> = read("themes") {
