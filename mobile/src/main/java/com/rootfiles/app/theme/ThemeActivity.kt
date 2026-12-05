@@ -40,8 +40,7 @@ class ThemeActivity : PageActivity() {
             isSelectionRequired = true
             setPadding(dp(20), dp(4), dp(20), dp(4))
         }
-        val mine = if (ThemeManager.canCreate) listOf(ThemeManager.MY_THEMES) else emptyList()
-        (listOf(ALL) + mine + ThemeCatalog.all.map { it.group }.distinct()).forEach { name ->
+        (listOf(ALL, ThemeManager.MY_THEMES) + ThemeCatalog.all.map { it.group }.distinct()).forEach { name ->
             val chip = Chip(this, null, com.google.android.material.R.attr.chipStyle).apply {
                 id = View.generateViewId()
                 text = name
@@ -111,7 +110,7 @@ class ThemeActivity : PageActivity() {
         val start = ArrayList<Card>()
         if (query.isEmpty()) {
             if (group == ALL) start.add(Card.System)
-            if (ThemeManager.canCreate && (group == ALL || group == ThemeManager.MY_THEMES)) start.add(Card.Create)
+            if (group == ALL || group == ThemeManager.MY_THEMES) start.add(Card.Create)
         }
         shown = start + themes
         adapter.notifyDataSetChanged()

@@ -3,10 +3,8 @@ package com.rootfiles.app.theme
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
-import android.os.Build
 import android.util.TypedValue
 import androidx.annotation.AttrRes
-import androidx.annotation.RequiresApi
 import com.rootfiles.app.R
 import com.rootfiles.app.data.Prefs
 import com.rootfiles.app.data.Store
@@ -14,12 +12,9 @@ import com.rootfiles.app.data.Store
 object ThemeManager {
     const val MY_THEMES = "My themes"
 
-    /** Own themes swap colour values while the app runs, which needs Android 11. */
-    val canCreate get() = Build.VERSION.SDK_INT >= 30
-
     /** The person's own themes first, then the built-in ones. */
     fun all(): List<ThemeInfo> =
-        if (canCreate) Store.themes().map(::info) + ThemeCatalog.all else ThemeCatalog.all
+        Store.themes().map(::info) + ThemeCatalog.all
 
     fun byId(id: String): ThemeInfo? = all().firstOrNull { it.id == id }
 
@@ -46,10 +41,9 @@ object ThemeManager {
     /** Called before the screen is built. */
     fun apply(context: Context, theme: ThemeInfo) {
         context.setTheme(theme.style)
-        if (theme.id.startsWith(CustomTheme.ID_PREFIX) && canCreate) applyColours(context, theme)
+        if (theme.id.startsWith(CustomTheme.ID_PREFIX)) applyColours(context, theme)
     }
 
-    @RequiresApi(30)
     @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
     private fun applyColours(context: Context, theme: ThemeInfo) {
         val text = theme.content

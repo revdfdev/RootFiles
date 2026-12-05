@@ -86,7 +86,6 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         result.data?.getStringExtra(EXTRA_PATH)?.let { openPath(it) }
     }
 
-    private val storagePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { reload() }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,7 +110,6 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         looks = looks()
         if (savedInstanceState == null) {
             handle(intent)
-            requestStartAccess()
         }
         if (Root.state == Root.State.UNKNOWN) startRoot()
     }
@@ -166,17 +164,9 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
 
     // --- Access ----------------------------------------------------------------------
 
-    private fun hasStorageAccess(): Boolean = if (Build.VERSION.SDK_INT >= 30) {
-        Environment.isExternalStorageManager()
-    } else {
-        ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-    }
+    private fun hasStorageAccess(): Boolean = Environment.isExternalStorageManager()
 
     private fun grantStorageAccess() {
-        if (Build.VERSION.SDK_INT < 30) {
-            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            return
-        }
         val own = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
         try {
             startActivity(own)
@@ -187,10 +177,6 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 toast("Android couldn't show the permission screen", true)
             }
         }
-    }
-
-    private fun requestStartAccess() {
-        if (Build.VERSION.SDK_INT < 30 && !hasStorageAccess()) grantStorageAccess()
     }
 
     private fun startRoot() {
@@ -695,9 +681,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         return manager.storageVolumes.filter { it.isRemovable }.mapNotNull { volume ->
             val label = volume.getDescription(this)
             if (label.contains("usb", ignoreCase = true) != usb) return@mapNotNull null
-            val path = if (Build.VERSION.SDK_INT >= 30) volume.directory?.absolutePath
-            else volume.uuid?.let { "/storage/$it" }
-            path?.let { label to it }
+            volume.directory?.absolutePath?.let { label to it }
         }
     }
 

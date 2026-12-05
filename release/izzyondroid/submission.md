@@ -26,5 +26,5 @@ A simple, tabbed file manager for Android with optional root and Shizuku access,
 
 - **FOSS only:** All dependencies are open source (no ads, no trackers, no proprietary SDKs or Play Services).
 - **DependencyInfoBlock:** Disabled (`dependenciesInfo { includeInApk = false; includeInBundle = false }`).
-- **APK:** Release-signed universal APK (`root-files-<version>-release.apk`), ~19 MB, `minSdk 26`, `targetSdk 35`, `zipalign` verified, non-debuggable.
+- **APK:** Release-signed universal APK (`root-files-<version>-release.apk`), ~19 MB, `minSdk 30`, `targetSdk 35`, `zipalign` verified, non-debuggable.
 - **Reproducible Builds:** An F-Droid recipe is included at `release/fdroid/io.github.revdfdev.rootfiles.yml` for verification.

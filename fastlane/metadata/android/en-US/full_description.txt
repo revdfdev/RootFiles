@@ -29,7 +29,7 @@ Root Files is a simple, tabbed file manager. No ads, no tracking, no account.
 <b>Themes</b>
 <ul>
 <li>26 themes, including a cyan collection</li>
-<li>Make your own from five colours (Android 11 and later)</li>
+<li>Make your own from five colours</li>
 </ul>
 
 Root access can damage a system. Keep backups.

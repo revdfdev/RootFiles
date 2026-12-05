@@ -40,7 +40,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/dm_sans</item>
         <item name="android:fontFamily">@font/dm_sans</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="Theme.RootFiles.Paper" parent="Base.Theme.RootFiles.Light">
         <item name="colorPrimary">#FFB45309</item>
@@ -81,7 +81,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/inter</item>
         <item name="android:fontFamily">@font/inter</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="Theme.RootFiles.GlassLight" parent="Base.Theme.RootFiles.Light">
         <item name="colorPrimary">#FF007AFF</item>
@@ -122,7 +122,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/inter</item>
         <item name="android:fontFamily">@font/inter</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="Theme.RootFiles.GlassDark" parent="Base.Theme.RootFiles.Dark">
         <item name="colorPrimary">#FF0A84FF</item>
@@ -283,7 +283,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/fira_code</item>
         <item name="android:fontFamily">@font/fira_code</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="Theme.RootFiles.SolarizedLight" parent="Base.Theme.RootFiles.Light">
         <item name="colorPrimary">#FF268BD2</item>
@@ -324,7 +324,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/fira_code</item>
         <item name="android:fontFamily">@font/fira_code</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="Theme.RootFiles.AubergineLight" parent="Base.Theme.RootFiles.Light">
         <item name="colorPrimary">#FFE95420</item>
@@ -365,7 +365,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/ubuntu</item>
         <item name="android:fontFamily">@font/ubuntu</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="Theme.RootFiles.AubergineDark" parent="Base.Theme.RootFiles.Dark">
         <item name="colorPrimary">#FFE95420</item>
@@ -526,7 +526,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/space_grotesk</item>
         <item name="android:fontFamily">@font/space_grotesk</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="Theme.RootFiles.ModernDark" parent="Base.Theme.RootFiles.Dark">
         <item name="colorPrimary">#FFF03A47</item>
@@ -1007,7 +1007,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/space_grotesk</item>
         <item name="android:fontFamily">@font/space_grotesk</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <style name="Theme.RootFiles.MkIce" parent="Base.Theme.RootFiles.Light">
         <item name="colorPrimary">#FF0086B8</item>
@@ -1048,6 +1048,6 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="fontFamily">@font/manrope</item>
         <item name="android:fontFamily">@font/manrope</item>
-        <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

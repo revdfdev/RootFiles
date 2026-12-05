@@ -49,17 +49,16 @@ Free software: no ads, no tracking, no account.
 
 **Looks**
 - 26 themes, among them the cyan *mkodekar Originals* collection
-- Create your own theme from five colours (Android 11 and later)
+- Create your own theme from five colours
 
 ## Requirements
 
-Android 8.0 or later. Root and Shizuku are optional.
+Android 11 or later. Root and Shizuku are optional.
 
 ## Using Shizuku
 
-1. Install [Shizuku](https://shizuku.rikka.app/download/) and start it. On Android 11 and later this
-   can be done on the phone with wireless debugging; older phones need a computer. It has to be
-   started again after each restart.
+1. Install [Shizuku](https://shizuku.rikka.app/download/) and start it on the phone with wireless
+   debugging. It has to be started again after each restart.
 2. In Root Files, open **Settings → Shizuku** and allow access.
 
 Shizuku gives shell (adb) rights, not root: it can't open other apps' private data or change the

@@ -1,6 +1,5 @@
 package com.rootfiles.app.fs
 
-import android.os.Build
 import android.os.Environment
 import android.os.Process
 import android.os.storage.StorageManager
@@ -24,7 +23,7 @@ object KnownFolders {
                 Environment.getDataDirectory(),
                 Environment.getDownloadCacheDirectory(),
                 Environment.getExternalStorageDirectory(),
-                if (Build.VERSION.SDK_INT >= 30) Environment.getStorageDirectory() else null,
+                Environment.getStorageDirectory(),
             ).map { it.absolutePath }
             topNames(named + Mounts.read().map { it.point } + "/sdcard")
         }

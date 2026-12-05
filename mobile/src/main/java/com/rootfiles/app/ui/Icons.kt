@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.ThumbnailUtils
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
@@ -108,7 +107,7 @@ object Icons {
                 it.loadIcon(context.packageManager).toBitmap(size, size)
             }
             type == FileType.VIDEO ->
-                if (Build.VERSION.SDK_INT >= 29) ThumbnailUtils.createVideoThumbnail(file, Size(size, size), null) else null
+                ThumbnailUtils.createVideoThumbnail(file, Size(size, size), null)
             else -> {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(path, bounds)

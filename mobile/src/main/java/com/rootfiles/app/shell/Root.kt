@@ -1,6 +1,5 @@
 package com.rootfiles.app.shell
 
-import android.os.Build
 import java.io.IOException
 
 /**
@@ -33,11 +32,8 @@ object Root {
         if (suGranted) return true
         state = State.CHECKING
         failure = null
-        // from Android 11, ask for the shared view of storage first; not every "su" knows the option
-        val ways = listOfNotNull(
-            listOf("su", "--mount-master").takeIf { Build.VERSION.SDK_INT >= 30 },
-            listOf("su"),
-        )
+        // ask for the shared view of storage first; not every "su" knows the option
+        val ways = listOf(listOf("su", "--mount-master"), listOf("su"))
         for (command in ways) {
             val shell = ShellSession(command)
             try {

@@ -1,0 +1,1 @@
+Root Files now needs Android 11 or later. Android 8, 9 and 10 are no longer supported.
