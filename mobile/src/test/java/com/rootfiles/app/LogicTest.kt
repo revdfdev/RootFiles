@@ -26,6 +26,7 @@ import com.rootfiles.app.shell.ShellSession
 import com.rootfiles.app.shell.quote
 import com.rootfiles.app.ui.PropertiesDialogs
 import com.rootfiles.app.ui.Search
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -499,6 +500,26 @@ class LogicTest {
         assertFalse(SmbFs.config.isSigningRequired)
         assertTrue(SmbFs.signedConfig.isSigningRequired)
         assertTrue(SmbFs.signedConfig.isEncryptData)
+    }
+
+    @Test fun aUserTheServerTurnsIntoAGuestIsToldToConnectAsAGuest() {
+        val tries = mutableListOf<Boolean>()
+        val error = runCatching {
+            SmbFs.login("NAS", guest = false) { signed ->
+                tries += signed
+                if (signed) throw SMB2GuestSigningRequiredException() else "share"
+            }
+        }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertEquals("NAS let you in as a guest. Leave the user name blank to connect as a guest (Edit the server).", error!!.message)
+        // never again unsigned: the guest flag isn't signed, so someone on the network could fake it
+        assertEquals(listOf(true), tries)
+    }
+
+    @Test fun guestsConnectUnsigned() {
+        val tries = mutableListOf<Boolean>()
+        assertEquals("share", SmbFs.login("NAS", guest = true) { signed -> tries += signed; "share" })
+        assertEquals(listOf(false), tries)
     }
 
     // --- requests from other apps ------------------------------------------------------------

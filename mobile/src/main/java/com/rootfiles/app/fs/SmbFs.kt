@@ -52,16 +52,23 @@ object SmbFs : FileSystem {
             AuthenticationContext(server.user, password.toCharArray(), server.domain)
         }
         val share = guard {
-            try {
-                (if (guest) client else signedClient).connect(server.host).authenticate(auth).connectShare(shareName)
-            } catch (_: SMB2GuestSigningRequiredException) {
-                // not retried unsigned: the guest flag isn't signed, so someone on the network could fake it
-                throw IOException("${server.name} let you in as a guest. Leave the user name blank to connect as a guest (Edit the server).")
+            login(server.name, guest) { signed ->
+                (if (signed) signedClient else client).connect(server.host).authenticate(auth).connectShare(shareName)
             }
         }
         if (share !is DiskShare) throw IOException("This share type is not supported")
         shares[key] = share
         return Location(share, inner)
+    }
+
+    /**
+     * Runs [connect], signed unless it is a [guest] login. A server that lets a user in as a guest
+     * is refused, not retried unsigned: the guest flag isn't signed, so someone on the network could fake it.
+     */
+    internal fun <T> login(name: String, guest: Boolean, connect: (signed: Boolean) -> T): T = try {
+        connect(!guest)
+    } catch (_: SMB2GuestSigningRequiredException) {
+        throw IOException("$name let you in as a guest. Leave the user name blank to connect as a guest (Edit the server).")
     }
 
     fun forget() = synchronized(this) { shares.clear() }
