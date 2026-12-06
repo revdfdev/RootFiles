@@ -1,1 +1,10 @@
-Root Files now needs Android 11 or later. Android 8, 9 and 10 are no longer supported.
+Root Files now needs Android 11 or later.
+- Network passwords use an AES-256 key and stay out of backups.
+- SMB 3 shares can encrypt; logins with a user name are signed.
+- Used and free space show above the list.
+- File details show SHA-256 next to MD5.
+- Root saves to system files can't end half-written.
+- Archives stop unpacking before the phone is full.
+- Other apps can't open files to edit with root.
+- Root users are told where to allow the app.
+- Odd names can't fake root list entries.
