@@ -1,55 +1,73 @@
 # Root Files
 
-A simple, tabbed file manager for Android, with root and [Shizuku](https://shizuku.rikka.app/)
-access, archives, network shares and 26 themes you can add to with your own.
+**A tabbed file manager that reaches every folder you allow it to.**
+Use it on its own for your storage, add [Shizuku](https://shizuku.rikka.app/) to open other apps'
+`Android/data` folders without root, or grant root to work on the whole system.
 
-Free software: no ads, no tracking, no account.
+Free software under GPL-3.0-or-later: no ads, no tracking, no account.
 
 <p>
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="24%" alt="Browsing storage">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="24%" alt="Choosing a theme">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="24%" alt="Making your own theme">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="24%" alt="The side menu">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="24%" alt="A folder with tabs and free space">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="24%" alt="The side menu, connected through Shizuku">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="24%" alt="Browsing inside a tar.gz archive">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="24%" alt="File details with MD5 and SHA-256">
 </p>
 
 ## Download
 
-- **[GitHub Releases](https://github.com/revdfdev/RootFiles/releases/latest)** — download the latest signed APK directly
-- **[Get it on Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.revdfdev.rootfiles%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Frevdfdev%2FRootFiles%22%2C%22author%22%3A%22revdfdev%22%2C%22name%22%3A%22Root%20Files%22%7D)** — one-click install and automatic updates via [Obtainium](https://github.com/ImranR98/Obtainium)
+- **[GitHub Releases](https://github.com/revdfdev/RootFiles/releases/latest)**: the latest signed APK
+- **[Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.github.revdfdev.rootfiles%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Frevdfdev%2FRootFiles%22%2C%22author%22%3A%22revdfdev%22%2C%22name%22%3A%22Root%20Files%22%7D)**: install and get updates straight from GitHub
+- **ShizuStore**: search for Root Files
+
+Signing certificate SHA-256, to check the APK you install:
+`39:D5:33:D4:93:1A:0E:B4:34:4E:DE:B5:F9:08:82:B4:A0:9E:93:3F:E9:74:A3:60:D4:AC:AC:D8:FB:C5:09:86`
+
+## How far it reaches
+
+| | What you can open |
+|---|---|
+| **On its own** | Your storage, SD cards and USB drives, and system folders to look through |
+| **With Shizuku** (no root) | Also other apps' `Android/data` and `Android/obb` folders, `/data/local/tmp`, and scripts with shell rights |
+| **With root** | The whole device: owners and SELinux labels, remounting partitions read-write, links and scripts |
 
 ## Features
 
 **Files**
 - Tabs that remember where you were; detailed, simple and icon views
-- Copy, move, delete, rename, create files and folders, send and share
-- Select many items at once; long operations continue in the background
-- Search by name, including `*` and `?` wildcards
-- Sort by name, date, size or type, for everything, one tab or one folder
-- Saved places, home screen shortcuts, "copy location"
-- Properties, and permissions where the system allows changing them
+- Copy, move, rename, delete, create and share; select many items at once
+- Long copies and extractions keep running in the background
+- Find files by name, with `*` and `?` wildcards
+- Sort by name, date, size or type, for every folder, one tab or one folder
+- Saved places, home screen shortcuts and "copy location"
+- Used and free space, and whether the folder can be changed, above the list
 
 **Archives**
-- Create zip and tar (`.tar.gz`) files in the folder you are in
-- Extract to any folder you choose
-- Browse and extract zip, jar, tar, tar.gz, tar.bz2, tar.xz, 7z and rar
-- Password-protected zip and 7z files are supported; password-protected rar files are not
+- Open and extract zip, jar, tar, tar.gz, tar.bz2, tar.xz, 7z and rar
+- Password-protected zip and 7z files (password-protected rar files are not supported)
+- Create zip and tar.gz archives in the folder you are in
 
-**Built-in viewers**
-- Text editor with search; the old version is kept as a `.bak` file when you save
-- SQLite database viewer with sorting
+**Built-in tools**
+- Text editor with search; the previous version is kept as a `.bak` file when you save
+- SQLite database viewer, which works on a copy so the original is never changed
+- File details: permissions, owner, SELinux label, MD5 and SHA-256
 
-**Network and drives**
-- Windows/Samba shares (SMB 2 and 3)
-- SD cards and USB drives
-
-**More access**
-- With root: protected folders, owners, security contexts, remounting, links, running scripts
-- With Shizuku (no root needed): other apps' `Android/data` and `Android/obb` folders,
-  `/data/local/tmp`, and scripts run with shell rights
+**Network shares**
+- Windows and Samba shares (SMB 2 and 3), encrypted when the server offers it
+- Logins with a user name are signed, so nobody on the network can alter what you see
 
 **Looks**
 - 26 themes, among them the cyan *mkodekar Originals* collection
-- Create your own theme from five colours
+- Make your own theme from five colours
+
+## Privacy and safety
+
+- No ads, no analytics, no account. The app only goes online for network shares you add.
+- Saved share passwords are sealed with an AES-256 key that never leaves the Android Keystore.
+- App data stays out of cloud backups and device transfers.
+- Root saves to system files swap in the whole new file at once, so a cut-off save can't leave a
+  half-written file behind.
+- Files other apps send are opened read-only; only your own home screen shortcuts open them for editing.
+- Archives stop unpacking before they would fill your phone.
 
 ## Requirements
 

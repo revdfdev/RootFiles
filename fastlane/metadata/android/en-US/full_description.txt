@@ -1,35 +1,51 @@
-Root Files is a simple, tabbed file manager. No ads, no tracking, no account.
+Root Files is a tabbed file manager that goes as deep into your phone as you let it: your own storage, other apps' Android/data folders through Shizuku, or the whole system with root. Free software, with no ads, no tracking and no account.
 
-<b>Files</b>
+<b>Reach more folders</b>
 <ul>
-<li>Tabs, detailed, simple and icon views</li>
-<li>Copy, move, delete, rename, create, share; long operations run in the background</li>
-<li>Find files with wildcards, sorting, saved places, home screen shortcuts</li>
-<li>Properties and permissions</li>
+<li><b>On its own:</b> your storage, SD cards and USB drives, and system folders to look through</li>
+<li><b>With Shizuku, no root needed:</b> other apps' Android/data and Android/obb folders, /data/local/tmp, and scripts with shell rights</li>
+<li><b>With root:</b> the whole device, owners and SELinux labels, remounting partitions read-write, links and scripts</li>
 </ul>
 
-<b>Archives and viewers</b>
+<b>Work quickly</b>
 <ul>
-<li>Create zip and tar files in the current folder; extract to any folder; browse zip, tar, 7z and rar (password-protected rar files are not supported)</li>
-<li>Text editor with search and backup copies</li>
-<li>SQLite database viewer</li>
+<li>Tabs that remember where you were; detailed, simple and icon views</li>
+<li>Copy, move, rename, delete and share; select many items at once; long jobs keep running in the background</li>
+<li>Find files by name with * and ? wildcards; sort for every folder, one tab or one folder</li>
+<li>Saved places, home screen shortcuts and "copy location"</li>
 </ul>
 
-<b>Network and drives</b>
+<b>Archives</b>
 <ul>
-<li>Windows/Samba shares (SMB 2 and 3), SD cards and USB drives</li>
+<li>Open and extract zip, jar, tar, tar.gz, tar.bz2, tar.xz, 7z and rar</li>
+<li>Password-protected zip and 7z files (not rar)</li>
+<li>Create zip and tar.gz archives</li>
 </ul>
 
-<b>Root and Shizuku (both optional)</b>
+<b>Built-in tools</b>
 <ul>
-<li>With root: protected folders, owners, security contexts, remounting, links, scripts</li>
-<li>With Shizuku: other apps' Android/data and Android/obb folders, /data/local/tmp, scripts with shell rights</li>
+<li>Text editor with search; the previous version is kept as a .bak file</li>
+<li>SQLite database viewer that works on a copy, so the original is never changed</li>
+<li>File details: permissions, owner, SELinux label, MD5 and SHA-256</li>
 </ul>
 
-<b>Themes</b>
+<b>Network shares</b>
 <ul>
-<li>26 themes, including a cyan collection</li>
-<li>Make your own from five colours</li>
+<li>Windows and Samba shares (SMB 2 and 3), encrypted when the server offers it, with signed logins</li>
+<li>Saved passwords sealed with an AES-256 key in the Android Keystore</li>
 </ul>
 
-Root access can damage a system. Keep backups.
+<b>Careful with your data</b>
+<ul>
+<li>Root saves to system files swap in the whole file at once, so a cut-off save can't leave them half-written</li>
+<li>Files other apps send are opened read-only; only your own home screen shortcuts open them for editing</li>
+<li>Archives stop unpacking before they fill your phone</li>
+<li>App data stays out of cloud backups and device transfers</li>
+</ul>
+
+<b>Your look</b>
+<ul>
+<li>26 themes, or make your own from five colours</li>
+</ul>
+
+Needs Android 11 or later. Root and Shizuku are optional. Root access can damage a system, so keep backups.

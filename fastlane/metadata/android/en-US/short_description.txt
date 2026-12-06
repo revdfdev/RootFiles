@@ -1,1 +1,1 @@
-File manager with root and Shizuku access, archives, shares and custom themes
+Tabbed file manager that reaches every folder: root, Shizuku, archives, SMB
