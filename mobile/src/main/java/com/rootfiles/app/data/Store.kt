@@ -8,6 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import java.util.UUID
 
 data class Bookmark(val name: String, val path: String, val isDir: Boolean)
@@ -46,6 +47,9 @@ internal enum class PasswordForm(val field: String) {
     }
 }
 
+/** A server's password as it is on disk: its form, the text in that form, and what it reads back as. */
+internal data class StoredPassword(val form: PasswordForm, val text: String, val password: String?)
+
 enum class TabKind { ROOT, STORAGE, SD, USB, SMB, FOLDER, SEARCH }
 
 data class SavedTab(
@@ -64,9 +68,10 @@ object Store {
     fun init(context: Context) {
         prefs = context.getSharedPreferences("store", Context.MODE_PRIVATE)
         // earlier versions kept server passwords as plain text, then sealed them with a smaller key
-        // the old key goes only once the moved passwords are on disk, or a crash in between would lose them
+        // the old key goes only once no saved password needs it any more, and the moved ones are on disk
         // if the keystore refuses, the old key stays behind, sealing nothing
-        if (read("servers") { form(it)?.outdated == true }.any { it } && serversEdit(servers()).commit()) {
+        if (read("servers") { form(it)?.outdated == true }.none { it }) return
+        if (serversEdit(servers()).commit() && read("servers") { form(it) == PasswordForm.OLD }.none { it }) {
             try {
                 Secrets.forgetOld()
             } catch (_: GeneralSecurityException) {
@@ -112,18 +117,35 @@ object Store {
     fun saveServers(list: List<Server>) = serversEdit(list).apply()
 
     private fun serversEdit(list: List<Server>): SharedPreferences.Editor {
-        // a password that can no longer be read keeps its sealed form until it is entered again
-        val sealed = read("servers") { o ->
-            o.getString("id") to form(o)?.takeIf { it.sealed }?.let { it.field to o.getString(it.field) }
+        val stored = read("servers") { o ->
+            o.getString("id") to form(o)?.let { StoredPassword(it, o.getString(it.field), password(o)) }
         }.toMap()
         return edit("servers", list) {
-            val secret = when {
-                it.password == null -> sealed[it.id]
-                it.password.isEmpty() -> null
-                else -> PasswordForm.CURRENT.field to Secrets.seal(it.password)
-            }
+            val secret = keptPassword(it.password, stored[it.id], Secrets::seal)
             JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("share", it.share)
                 .put("domain", it.domain).put("user", it.user).apply { secret?.let { (field, text) -> put(field, text) } }
+        }
+    }
+
+    /**
+     * The field and text to keep for [password], given what is stored for that server now. A
+     * password that can't be read ([password] null, or left empty in the edit form, which shows it
+     * empty) keeps its stored form until it is entered again. One that hasn't changed isn't sealed
+     * again, and stays in its outdated form when the keystore refuses to seal it.
+     */
+    internal fun keptPassword(password: String?, stored: StoredPassword?, seal: (String) -> String): Pair<String, String>? {
+        val keep = stored?.let { it.form.field to it.text }
+        if (password.isNullOrEmpty()) return if (password == null || stored?.password == null) keep else null
+        if (stored == null || stored.password != password) return PasswordForm.CURRENT.field to seal(password)
+        if (stored.form == PasswordForm.CURRENT) return keep
+        return try {
+            PasswordForm.CURRENT.field to seal(password)
+        } catch (_: GeneralSecurityException) {
+            keep
+        } catch (_: ProviderException) {
+            keep
+        } catch (_: IOException) {
+            keep
         }
     }
 

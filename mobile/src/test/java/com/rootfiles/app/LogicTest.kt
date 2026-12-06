@@ -2,6 +2,8 @@ package com.rootfiles.app
 
 import com.rootfiles.app.data.PasswordForm
 import com.rootfiles.app.data.Prefs
+import com.rootfiles.app.data.Store
+import com.rootfiles.app.data.StoredPassword
 import com.rootfiles.app.fs.ArchiveFs
 import com.rootfiles.app.fs.EntryComparator
 import com.rootfiles.app.fs.FileEntry
@@ -442,6 +444,33 @@ class LogicTest {
         assertTrue(PasswordForm.CURRENT.sealed)
         assertTrue(PasswordForm.OLD.sealed)
         assertFalse(PasswordForm.PLAIN.sealed)
+    }
+
+    private val refuses: (String) -> String = { throw java.security.KeyStoreException("keystore refused") }
+    private val seals: (String) -> String = { "sealed:$it" }
+
+    @Test fun anUnchangedPasswordIsntSealedAgain() {
+        val stored = StoredPassword(PasswordForm.CURRENT, "T", "x")
+        assertEquals("secret256" to "T", Store.keptPassword("x", stored, refuses))
+    }
+
+    @Test fun anOutdatedPasswordStaysAsItIsWhenTheKeystoreRefuses() {
+        assertEquals("password" to "x", Store.keptPassword("x", StoredPassword(PasswordForm.PLAIN, "x", "x"), refuses))
+        assertEquals("secret" to "T", Store.keptPassword("x", StoredPassword(PasswordForm.OLD, "T", "x"), refuses))
+    }
+
+    @Test fun outdatedAndChangedPasswordsAreSealed() {
+        assertEquals("secret256" to "sealed:x", Store.keptPassword("x", StoredPassword(PasswordForm.OLD, "T", "x"), seals))
+        assertEquals("secret256" to "sealed:y", Store.keptPassword("y", StoredPassword(PasswordForm.CURRENT, "T", "x"), seals))
+        assertEquals("secret256" to "sealed:y", Store.keptPassword("y", null, seals))
+    }
+
+    @Test fun aPasswordThatCantBeReadIsKeptUntilEnteredAgain() {
+        val unreadable = StoredPassword(PasswordForm.OLD, "T", null)
+        assertEquals("secret" to "T", Store.keptPassword(null, unreadable, refuses))
+        // the edit form shows it empty, so leaving it empty isn't removing it
+        assertEquals("secret" to "T", Store.keptPassword("", unreadable, refuses))
+        assertNull(Store.keptPassword("", StoredPassword(PasswordForm.CURRENT, "T", "x"), refuses))
     }
 
     // --- network shares ----------------------------------------------------------------------
