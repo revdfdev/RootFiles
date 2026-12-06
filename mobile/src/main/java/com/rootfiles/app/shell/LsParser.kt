@@ -39,9 +39,12 @@ object LsParser {
         val doubtful = wanted.filter { (details[it]?.size ?: 0) > 1 }
         if (doubtful.isEmpty()) return wanted.mapNotNull { details[it]?.single() }
         val checked = statEach(inside, dir, doubtful, run)
-        // which link's target ran over into the other lines can't be told, so no target is shown
-        return wanted.mapNotNull { checked[it] ?: details[it]?.singleOrNull() }
-            .map { if (it.isLink) it.copy(linkTarget = "") else it }
+        // which link's target ran over into the other lines can't be told, so no target is shown;
+        // a name "stat" can't check is still there, only its details are unknown
+        return wanted.mapNotNull { name ->
+            checked[name] ?: details[name]?.singleOrNull()
+                ?: FileEntry(name, Paths.child(dir, name), isDir = false).takeIf { name in doubtful }
+        }.map { if (it.isLink) it.copy(linkTarget = "") else it }
     }
 
     private fun statEach(inside: String, dir: String, names: List<String>, run: (String) -> ShellResult): Map<String, FileEntry> {

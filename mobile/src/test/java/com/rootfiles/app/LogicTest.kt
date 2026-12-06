@@ -120,6 +120,20 @@ class LogicTest {
         assertTrue(statCommand.contains("for f in 'zz';"))
     }
 
+    @Test fun aNameStatCantCheckStaysWithItsDetailsUnknown() {
+        val details = listOf(
+            "total 0",
+            "lrwxrwxrwx 1 shell shell 50 2026-12-07 00:12 lnk -> t",
+            "-rw-rw-rw- 1 root root 9 2024-05-02 10:00 zz",
+            "-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 zz",
+        )
+        val entries = LsParser.list("/t", phone("-1Ab" to listOf("lnk", "zz"), "-lAb" to details, "stat" to listOf("-")))
+        assertEquals(listOf("lnk", "zz"), entries.map { it.name })
+        assertEquals("/t/zz", entries[1].path)
+        assertNull(entries[1].owner)
+        assertEquals(-1L, entries[1].size)
+    }
+
     @Test fun entriesThatComeOrGoBetweenTheTwoReadsAreLeftOut() {
         // as in /proc, where each "ls" is itself a new process
         val entries = LsParser.list("/proc", phone(
