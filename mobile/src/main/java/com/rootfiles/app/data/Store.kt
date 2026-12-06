@@ -6,6 +6,8 @@ import com.rootfiles.app.fs.SortOrder
 import com.rootfiles.app.theme.CustomTheme
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.util.UUID
 
 data class Bookmark(val name: String, val path: String, val isDir: Boolean)
@@ -63,8 +65,13 @@ object Store {
         prefs = context.getSharedPreferences("store", Context.MODE_PRIVATE)
         // earlier versions kept server passwords as plain text, then sealed them with a smaller key
         // the old key goes only once the moved passwords are on disk, or a crash in between would lose them
+        // if the keystore refuses, the old key stays behind, sealing nothing
         if (read("servers") { form(it)?.outdated == true }.any { it } && serversEdit(servers()).commit()) {
-            Secrets.forgetOld()
+            try {
+                Secrets.forgetOld()
+            } catch (_: GeneralSecurityException) {
+            } catch (_: IOException) {
+            }
         }
     }
 

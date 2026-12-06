@@ -3,8 +3,10 @@ package com.rootfiles.app.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -39,21 +41,28 @@ object Secrets {
     }
 
     /** The original text, or null when it can no longer be read (the key is gone or the data damaged). */
-    fun open(sealed: String): String? = open(sealed, key())
+    fun open(sealed: String): String? = open(sealed) { key() }
 
     /** Like [open], for text sealed by earlier versions. */
-    fun openOld(sealed: String): String? = (store().getKey(OLD_KEY, null) as? SecretKey)?.let { open(sealed, it) }
+    fun openOld(sealed: String): String? = open(sealed) { store().getKey(OLD_KEY, null) as? SecretKey }
 
     fun forgetOld() = store().deleteEntry(OLD_KEY)
 
-    private fun open(sealed: String, key: SecretKey): String? = try {
-        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
-        val cipher = Cipher.getInstance(CIPHER)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, IV_SIZE))
-        String(cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE))
+    /** A keystore that fails to hand out [key] makes the text unreadable, like a damaged one. */
+    private fun open(sealed: String, key: () -> SecretKey?): String? = try {
+        key()?.let { key ->
+            val bytes = Base64.decode(sealed, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(CIPHER)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, IV_SIZE))
+            String(cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE))
+        }
     } catch (_: GeneralSecurityException) {
         null
     } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: ProviderException) {
+        null
+    } catch (_: IOException) {
         null
     }
 }
