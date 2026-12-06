@@ -20,6 +20,8 @@ interface FileSystem {
     @Throws(IOException::class) fun read(path: String): InputStream
     /** Creates the file, or replaces the contents of an existing one. */
     @Throws(IOException::class) fun write(path: String): OutputStream
+    /** Makes [data] the contents of [path]; the shell-backed version swaps it in whole, never half-written. */
+    @Throws(IOException::class) fun replace(path: String, data: ByteArray) = write(path).use { it.write(data) }
     @Throws(IOException::class) fun mkdir(path: String)
     /** Removes a file, link, or folder with everything in it. Links are never followed. */
     @Throws(IOException::class) fun delete(path: String)
@@ -153,6 +155,43 @@ object RootFs : FileSystem {
     override fun setModified(path: String, millis: Long) {
         if (millis > 0) Root.run("touch -m -d @${millis / 1000} ${quote(path)}")
     }
+
+    override fun replace(path: String, data: ByteArray) {
+        // through a link, the save goes to the file it points to, as "cat >" did
+        val real = Root.run("readlink -f ${quote(path)}").out.singleOrNull()?.ifEmpty { null } ?: path
+        val temp = "$real.rf-new"
+        try {
+            write(temp).use { it.write(data) }
+        } catch (e: IOException) {
+            Root.run("rm -f ${quote(temp)}")
+            throw e
+        }
+        Root.check(replaceScript(real, temp))
+    }
+
+    /**
+     * Gives [temp] the owner, permissions and SELinux label of [path], then moves it over [path] in
+     * one step, so a save that is cut off leaves the old file whole. Any failure removes [temp].
+     * It runs in a subshell, so its "exit" never ends the long-running root shell.
+     */
+    internal fun replaceScript(path: String, temp: String) = """
+        (
+        f=${quote(path)}; t=${quote(temp)}
+        fail() { rm -f "${'$'}t"; echo "${'$'}1" >&2; exit 1; }
+        [ -f "${'$'}t" ] || fail "The new version was not written"
+        if [ -e "${'$'}f" ]; then
+          owner=${'$'}(stat -c %u:%g "${'$'}f") && chown "${'$'}owner" "${'$'}t" || fail "Could not give the new version the file's owner"
+          mode=${'$'}(stat -c %a "${'$'}f") && chmod "${'$'}mode" "${'$'}t" || fail "Could not give the new version the file's permissions"
+          # chcon only when the labels differ: Shizuku's shell user may not run it at all
+          label=${'$'}(stat -c %C "${'$'}f" 2>/dev/null) || label=
+          case "${'$'}label" in
+            ""|"?"|"${'$'}(stat -c %C "${'$'}t" 2>/dev/null)") ;;
+            *) chcon "${'$'}label" "${'$'}t" || fail "Could not give the new version the file's SELinux label (${'$'}label)" ;;
+          esac
+        fi
+        mv -f "${'$'}t" "${'$'}f" || fail "Could not put the new version in place"
+        )
+    """.trimIndent()
 }
 
 /**
@@ -222,6 +261,7 @@ object DeviceFs : FileSystem {
     override fun stat(path: String) = choose(path) { it.stat(path) }
     override fun read(path: String) = choose(path) { it.read(path) }
     override fun write(path: String) = choose(path) { it.write(path) }
+    override fun replace(path: String, data: ByteArray) = choose(path) { it.replace(path, data) }
     override fun mkdir(path: String) = choose(path) { it.mkdir(path) }
     override fun delete(path: String) = choose(path) { it.delete(path) }
     override fun rename(from: String, to: String) = choose(to) { it.rename(from, to) }

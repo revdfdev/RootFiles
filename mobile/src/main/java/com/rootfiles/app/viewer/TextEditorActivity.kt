@@ -298,9 +298,9 @@ class TextEditorActivity : PageActivity() {
                 val fs = Fs.of(target)
                 val backup = "$target.bak"
                 fs.read(target).use { from -> fs.write(backup).use { from.copyTo(it) } }
-                // writing into the existing file keeps its owner and permissions
+                // keeps the file's owner and permissions; through root it is swapped in whole
                 try {
-                    fs.write(target).use { it.write(data) }
+                    fs.replace(target, data)
                 } catch (e: IOException) {
                     throw IOException("${e.message}\n\nThe old version is in ${Paths.name(backup)}.")
                 }

@@ -11,6 +11,7 @@ import com.rootfiles.app.theme.Colours
 import com.rootfiles.app.fs.KnownFolders
 import com.rootfiles.app.fs.Mounts
 import com.rootfiles.app.fs.Paths
+import com.rootfiles.app.fs.RootFs
 import com.rootfiles.app.fs.SpaceBudget
 import com.rootfiles.app.fs.SmbFs
 import com.rootfiles.app.fs.SortOrder
@@ -91,6 +92,27 @@ class LogicTest {
         assertTrue(shell.run("touch ${quote(target)}").ok)
         assertEquals(listOf(nasty), folder.list()!!.toList())
         assertEquals(listOf(nasty), shell.run("echo ${quote(nasty)}").out)
+        shell.close()
+        folder.deleteRecursively()
+    }
+
+    @Test fun savingSwapsInTheWholeFileAndKeepsItsMode() {
+        assumeTrue(File("/bin/sh").exists())
+        val folder = Files.createTempDirectory("rf").toFile()
+        val file = File(folder, "it's a file").apply { writeText("old") }
+        val shell = ShellSession(listOf("/bin/sh"), timeoutMillis = 10_000)
+        assertTrue(shell.run("chmod 640 ${quote(file.path)}").ok)
+        val temp = File(folder, "it's a file.rf-new").apply { writeText("new") }
+        assertTrue(shell.run(RootFs.replaceScript(file.path, temp.path)).ok)
+        assertEquals("new", file.readText())
+        assertEquals("640", shell.run("stat -c %a ${quote(file.path)}").out.single())
+        assertFalse(temp.exists())
+        // a step that fails leaves the file as it was
+        val missing = File(folder, "gone.rf-new")
+        assertFalse(shell.run(RootFs.replaceScript(file.path, missing.path)).ok)
+        assertEquals("new", file.readText())
+        // and the long-running shell is still there for the next command
+        assertTrue(shell.run("true").ok)
         shell.close()
         folder.deleteRecursively()
     }
