@@ -10,6 +10,7 @@ import com.rootfiles.app.theme.Colours
 import com.rootfiles.app.fs.KnownFolders
 import com.rootfiles.app.fs.Mounts
 import com.rootfiles.app.fs.Paths
+import com.rootfiles.app.fs.SmbFs
 import com.rootfiles.app.fs.SortOrder
 import com.rootfiles.app.ops.ArchiveKind
 import com.rootfiles.app.shell.LsParser
@@ -246,5 +247,12 @@ class LogicTest {
         assertTrue(PasswordForm.CURRENT.sealed)
         assertTrue(PasswordForm.OLD.sealed)
         assertFalse(PasswordForm.PLAIN.sealed)
+    }
+
+    // --- network shares ----------------------------------------------------------------------
+
+    @Test fun offersEncryptionToSmbServers() {
+        // without it no cipher is negotiated, so servers that encrypt or require encryption are ignored
+        assertTrue(SmbFs.config.isEncryptData)
     }
 }

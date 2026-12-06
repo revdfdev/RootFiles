@@ -21,9 +21,12 @@ import java.util.concurrent.TimeUnit
 
 /** Windows and Samba shares (SMB 2 and 3). */
 object SmbFs : FileSystem {
-    private val client by lazy {
-        SMBClient(SmbConfig.builder().withTimeout(30, TimeUnit.SECONDS).withSoTimeout(35, TimeUnit.SECONDS).build())
-    }
+    internal val config: SmbConfig = SmbConfig.builder()
+        .withTimeout(30, TimeUnit.SECONDS).withSoTimeout(35, TimeUnit.SECONDS)
+        // lets SMB 3 servers that ask for encryption get it; without it smbj negotiates no cipher at all
+        .withEncryptData(true)
+        .build()
+    private val client by lazy { SMBClient(config) }
     private val shares = HashMap<String, DiskShare>()
 
     private class Location(val share: DiskShare, val inner: String)
