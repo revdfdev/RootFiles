@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import com.rootfiles.app.fs.SortOrder
+import java.security.MessageDigest
 import java.util.UUID
 
 /** [cell] is the narrowest a grid cell may be, in dp; the screen width decides the number of columns. */
@@ -40,7 +41,8 @@ object Prefs {
 
     fun isShortcutKey(given: String?) = sameKey(given, shortcutKey)
 
-    internal fun sameKey(given: String?, key: String) = given != null && given == key
+    internal fun sameKey(given: String?, key: String) =
+        given != null && MessageDigest.isEqual(given.toByteArray(), key.toByteArray())
 
     var theme: String
         get() = text("theme", "system")
