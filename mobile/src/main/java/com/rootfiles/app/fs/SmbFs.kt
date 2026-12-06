@@ -26,7 +26,10 @@ object SmbFs : FileSystem {
         // lets SMB 3 servers that ask for encryption get it; without it smbj negotiates no cipher at all
         .withEncryptData(true)
         .build()
+    /** For logins with a user name: unsigned replies are refused, so nobody on the network can alter them. */
+    internal val signedConfig: SmbConfig = SmbConfig.builder(config).withSigningRequired(true).build()
     private val client by lazy { SMBClient(config) }
+    private val signedClient by lazy { SMBClient(signedConfig) }
     private val shares = HashMap<String, DiskShare>()
 
     private class Location(val share: DiskShare, val inner: String)
@@ -40,13 +43,14 @@ object SmbFs : FileSystem {
         val key = "$id/$shareName"
         shares[key]?.let { if (it.isConnected) return Location(it, inner) }
         val server = Store.servers().firstOrNull { it.id == id } ?: throw IOException("That server is no longer saved")
-        val auth = if (server.user.isEmpty()) {
+        val guest = server.user.isEmpty()
+        val auth = if (guest) {
             AuthenticationContext.guest()
         } else {
             val password = server.password ?: throw IOException("Enter the password for ${server.name} again (Edit the server)")
             AuthenticationContext(server.user, password.toCharArray(), server.domain)
         }
-        val share = guard { client.connect(server.host).authenticate(auth).connectShare(shareName) }
+        val share = guard { (if (guest) client else signedClient).connect(server.host).authenticate(auth).connectShare(shareName) }
         if (share !is DiskShare) throw IOException("This share type is not supported")
         shares[key] = share
         return Location(share, inner)

@@ -265,6 +265,13 @@ class LogicTest {
         assertTrue(SmbFs.config.isEncryptData)
     }
 
+    @Test fun signsLoginsWithAUserButNotGuests() {
+        // guest sessions have no key to sign with, so requiring it would lock them out
+        assertFalse(SmbFs.config.isSigningRequired)
+        assertTrue(SmbFs.signedConfig.isSigningRequired)
+        assertTrue(SmbFs.signedConfig.isEncryptData)
+    }
+
     // --- requests from other apps ------------------------------------------------------------
 
     @Test fun trustsOnlyShortcutsWithTheKey() {
