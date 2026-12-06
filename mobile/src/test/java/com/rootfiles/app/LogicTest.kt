@@ -19,6 +19,7 @@ import com.rootfiles.app.ops.ArchiveKind
 import com.rootfiles.app.shell.LsParser
 import com.rootfiles.app.shell.Root
 import com.rootfiles.app.shell.RootManager
+import com.rootfiles.app.shell.ShellResult
 import com.rootfiles.app.shell.ShellSession
 import com.rootfiles.app.shell.quote
 import com.rootfiles.app.ui.PropertiesDialogs
@@ -64,6 +65,100 @@ class LogicTest {
         val e = LsParser.parseLine("-rw-r--r-- 1 root root 5 2024-05-02 10:00 /system/build.prop", "/system")!!
         assertEquals("build.prop", e.name)
         assertEquals("/system/build.prop", e.path)
+    }
+
+    /** Answers each command with the output the phone gave for the first key it contains. */
+    private fun phone(vararg outputs: Pair<String, List<String>>): (String) -> ShellResult = { command ->
+        ShellResult(outputs.firstOrNull { command.contains(it.first) }?.second.orEmpty(), emptyList(), 0)
+    }
+
+    // "ls -lA" and "ls -lAb" output from an Android 12 phone (toybox 0.8.4)
+    private val fakedByName = """a\n-rw-r--r--\ 1\ root\ root\ 5\ 2024-05-02\ 10:00\ fake"""
+
+    @Test fun aNameWithALineBreakIsOneEntry() {
+        val entries = LsParser.list("/t", phone(
+            "-1Ab" to listOf(fakedByName),
+            "-lAb" to listOf("total 0", "-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 $fakedByName"),
+            "ls -lA '" to listOf(
+                "total 0",
+                "-rw-rw-rw- 1 shell shell  0 2026-12-06 23:58 a",
+                "-rw-r--r-- 1 root root 5 2024-05-02 10:00 fake",
+            ),
+        ))
+        assertEquals(listOf("a\n-rw-r--r-- 1 root root 5 2024-05-02 10:00 fake"), entries.map { it.name })
+        assertEquals("shell", entries.single().owner)
+    }
+
+    @Test fun aLinkTargetWithALineBreakCantFakeOrDisguiseEntries() {
+        val details = listOf(
+            "total 0",
+            "lrwxrwxrwx 1 shell shell 50 2026-12-07 00:12 lnk -> t",
+            "-rw-rw-rw- 1 root root 9 2024-05-02 10:00 zz",
+            "-rw-rw-rw- 1 root root 9 2024-05-02 10:00 fake2",
+            "-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 zz",
+        )
+        var statCommand = ""
+        val entries = LsParser.list("/t") { command ->
+            if (command.contains("stat")) statCommand = command
+            phone(
+                "-1Ab" to listOf("lnk", "zz"),
+                "-lAb" to details,
+                "stat" to listOf("-rw-rw-rw- 1 shell shell 0 1796582546"),
+                "ls -lA '" to details,
+            )(command)
+        }
+        assertEquals(listOf("lnk", "zz"), entries.map { it.name })
+        assertTrue(entries[0].isLink)
+        assertEquals("", entries[0].linkTarget)
+        // the real details, not the ones the link's target pretends
+        assertEquals("shell", entries[1].owner)
+        assertEquals(0L, entries[1].size)
+        assertEquals("rw-rw-rw-", entries[1].perms)
+        assertEquals(1796582546000L, entries[1].modified)
+        assertTrue(statCommand.contains("for f in 'zz';"))
+    }
+
+    @Test fun entriesThatComeOrGoBetweenTheTwoReadsAreLeftOut() {
+        // as in /proc, where each "ls" is itself a new process
+        val entries = LsParser.list("/proc", phone(
+            "-1Ab" to listOf("1", "4001"),
+            "-lAb" to listOf(
+                "total 0",
+                "dr-xr-xr-x   9 root           root               0 1970-07-04 06:12 1",
+                "dr-xr-xr-x   9 shell          shell              0 2026-12-07 00:16 4002",
+            ),
+        ))
+        assertEquals(listOf("1"), entries.map { it.name })
+    }
+
+    @Test fun escapedNamesReadBackExactly() {
+        val names = listOf(
+            """arrow\ ->\ y""", """back\\slash""", """c\001d\ee\rf""", """li\ nk""", """tab\tx""", "ünï", """dir\ 📁""",
+        )
+        val details = listOf(
+            "total 0",
+            """-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 arrow\ ->\ y""",
+            """-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 back\\slash""",
+            """-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 c\001d\ee\rf""",
+            """lrwxrwxrwx 1 shell shell 18 2026-12-07 00:12 li\ nk -> back\slash""",
+            """-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 tab\tx""",
+            "-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 ünï",
+            """-rw-rw-rw- 1 shell shell  0 2026-12-07 00:12 dir\ 📁""",
+        )
+        val entries = LsParser.list("/t", phone("-1Ab" to names, "-lAb" to details, "ls -lA '" to details))
+        assertEquals(
+            listOf("arrow -> y", "back\\slash", "c\u0001d\u001be\rf", "li nk", "tab\tx", "ünï", "dir 📁"),
+            entries.map { it.name },
+        )
+        assertFalse(entries[0].isLink)
+        assertEquals("/t/li nk", entries[3].path)
+        assertEquals("back\\slash", entries[3].linkTarget)
+    }
+
+    @Test fun aSingleEscapedPathReadsBack() {
+        val e = LsParser.parseLine("""lrwxrwxrwx 1 shell shell 18 2026-12-07 00:12 /data/local/tmp/li\ nk -> back\slash""", "/data/local/tmp")!!
+        assertEquals("li nk", e.name)
+        assertEquals("/data/local/tmp/li nk", e.path)
     }
 
     // --- shell (run against this computer's /bin/sh) --------------------------------------

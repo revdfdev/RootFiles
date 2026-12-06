@@ -3,6 +3,7 @@ package com.rootfiles.app.fs
 import com.rootfiles.app.App
 import com.rootfiles.app.shell.LsParser
 import com.rootfiles.app.shell.Root
+import com.rootfiles.app.shell.ShellResult
 import com.rootfiles.app.shell.quote
 import java.io.File
 import java.io.FileNotFoundException
@@ -77,30 +78,27 @@ object LocalFs : FileSystem {
 
 /** Runs shell commands as root. */
 object RootFs : FileSystem {
-    override fun list(dir: String): List<FileEntry> {
-        val inside = if (dir.endsWith("/")) dir else "$dir/"
-        val result = Root.run("ls -lA ${quote(inside)}")
-        val entries = LsParser.parse(result.out, dir)
-        // "ls" reports entries it can't read on stderr but still lists the rest
-        if (!result.ok && entries.isEmpty()) throw IOException(result.message)
-        return resolveLinks(dir, entries)
-    }
+    override fun list(dir: String): List<FileEntry> = resolveLinks(dir, LsParser.list(dir, Root::run))
 
     /** Marks links that lead to folders, so they open like folders. */
     private fun resolveLinks(dir: String, entries: List<FileEntry>): List<FileEntry> {
         val links = entries.filter { it.isLink }
         if (links.isEmpty()) return entries
         val words = links.joinToString(" ") { quote(it.path) }
-        val folders = Root.run("for f in $words; do [ -d \"\$f\" ] && printf '%s\\n' \"\$f\"; done; true").out.toHashSet()
+        // numbers, not names: a name with a line break would print as two
+        val folders = Root.run("i=0; for f in $words; do [ -d \"\$f\" ] && echo \$i; i=\$((i+1)); done; true")
+            .out.mapNotNull { it.toIntOrNull() }.mapNotNull { links.getOrNull(it)?.path }.toHashSet()
         return entries.map { if (it.path in folders) it.copy(isDir = true) else it }
     }
 
     override fun stat(path: String): FileEntry? {
         if (path == "/") return FileEntry("/", "/", isDir = true)
-        val result = Root.run("ls -ld ${quote(path)}")
+        val result = Root.run("toybox ls -ldb ${quote(path)}")
         val parent = Paths.parent(path) ?: "/"
-        val entry = result.out.firstNotNullOfOrNull { LsParser.parseLine(it, parent) } ?: return null
-        val named = entry.copy(name = Paths.name(path), path = path)
+        val entry = result.out.firstOrNull()?.let { LsParser.parseLine(it, parent) } ?: return null
+        // more lines only come from a link target with a line break, so the target is cut short
+        val target = if (entry.isLink && result.out.size > 1) "" else entry.linkTarget
+        val named = entry.copy(name = Paths.name(path), path = path, linkTarget = target)
         return if (named.isLink && Root.run("[ -d ${quote(path)} ]").ok) named.copy(isDir = true) else named
     }
 
@@ -224,11 +222,11 @@ object DeviceFs : FileSystem {
     }
 
     private fun shellList(dir: String): List<FileEntry> = try {
-        val inside = if (dir.endsWith("/")) dir else "$dir/"
-        val process = ProcessBuilder("sh", "-c", "ls -lA ${quote(inside)} 2>/dev/null").start()
-        val lines = process.inputStream.bufferedReader().use { it.readLines() }
-        process.waitFor()
-        LsParser.parse(lines, dir).map {
+        LsParser.list(dir) { command ->
+            val process = ProcessBuilder("sh", "-c", "$command 2>/dev/null").start()
+            val lines = process.inputStream.bufferedReader().use { it.readLines() }
+            ShellResult(lines, emptyList(), process.waitFor())
+        }.map {
             if (it.isLink && java.io.File(it.path).isDirectory) it.copy(isDir = true) else it
         }
     } catch (_: IOException) {
