@@ -159,7 +159,7 @@ object RootFs : FileSystem {
     override fun replace(path: String, data: ByteArray) {
         // through a link, the save goes to the file it points to, as "cat >" did
         val real = Root.run("readlink -f ${quote(path)}").out.singleOrNull()?.ifEmpty { null } ?: path
-        val temp = "$real.rf-new"
+        val temp = Root.check(tempCommand(real)).out.single()
         try {
             write(temp).use { it.write(data) }
         } catch (e: IOException) {
@@ -168,6 +168,12 @@ object RootFs : FileSystem {
         }
         Root.check(replaceScript(real, temp))
     }
+
+    /**
+     * Makes a new, empty file next to [path] and prints its path. Its name can't be guessed, so a
+     * link left at a known name can't send the root write somewhere else.
+     */
+    internal fun tempCommand(path: String) = "mktemp ${quote("$path.rf-new.XXXXXX")}"
 
     /**
      * Gives [temp] the owner, permissions and SELinux label of [path], then moves it over [path] in

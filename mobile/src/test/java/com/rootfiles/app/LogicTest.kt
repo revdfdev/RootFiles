@@ -118,6 +118,22 @@ class LogicTest {
         folder.deleteRecursively()
     }
 
+    @Test fun savingNeverWritesThroughALinkPlantedNextToTheFile() {
+        assumeTrue(File("/bin/sh").exists())
+        val folder = Files.createTempDirectory("rf").toFile()
+        val file = File(folder, "it's a file").apply { writeText("old") }
+        val elsewhere = File(folder, "elsewhere").apply { writeText("keep") }
+        Files.createSymbolicLink(File(folder, "it's a file.rf-new").toPath(), elsewhere.toPath())
+        val shell = ShellSession(listOf("/bin/sh"), timeoutMillis = 10_000)
+        val temp = shell.run(RootFs.tempCommand(file.path)).out.single()
+        assertTrue(shell.run("printf new > ${quote(temp)}").ok)
+        assertTrue(shell.run(RootFs.replaceScript(file.path, temp)).ok)
+        assertEquals("new", file.readText())
+        assertEquals("keep", elsewhere.readText())
+        shell.close()
+        folder.deleteRecursively()
+    }
+
     @Test fun permissionCommandsRunAsWritten() {
         assumeTrue(File("/bin/sh").exists())
         val folder = Files.createTempDirectory("rf").toFile()
