@@ -9,6 +9,7 @@ import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import com.hierynomus.smbj.share.DiskShare
 import com.rootfiles.app.data.Store
 import java.io.FilterInputStream
@@ -50,7 +51,14 @@ object SmbFs : FileSystem {
             val password = server.password ?: throw IOException("Enter the password for ${server.name} again (Edit the server)")
             AuthenticationContext(server.user, password.toCharArray(), server.domain)
         }
-        val share = guard { (if (guest) client else signedClient).connect(server.host).authenticate(auth).connectShare(shareName) }
+        val share = guard {
+            try {
+                (if (guest) client else signedClient).connect(server.host).authenticate(auth).connectShare(shareName)
+            } catch (_: SMB2GuestSigningRequiredException) {
+                // not retried unsigned: the guest flag isn't signed, so someone on the network could fake it
+                throw IOException("${server.name} let you in as a guest. Leave the user name blank to connect as a guest (Edit the server).")
+            }
+        }
         if (share !is DiskShare) throw IOException("This share type is not supported")
         shares[key] = share
         return Location(share, inner)
