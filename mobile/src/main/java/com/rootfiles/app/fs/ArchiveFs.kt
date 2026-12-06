@@ -1,5 +1,6 @@
 package com.rootfiles.app.fs
 
+import android.os.storage.StorageManager
 import com.rootfiles.app.App
 import com.rootfiles.app.ops.ArchiveKind
 import net.lingala.zip4j.ZipFile
@@ -22,7 +23,6 @@ class PasswordRequired(val archive: String) : IOException("This archive is locke
 /** Read-only browsing inside zip, tar, rar and 7z files. */
 object ArchiveFs : FileSystem {
     private const val BLOCK = 64 * 1024
-    private const val RESERVE = 1024L * 1024 * 1024
 
     private class Index(val stamp: String, val file: File, val entries: Map<String, FileEntry>)
 
@@ -170,8 +170,9 @@ object ArchiveFs : FileSystem {
             dir.deleteRecursively()
             dir.mkdirs()
         }
-        // a small archive can unpack to more than the phone holds, so always leave RESERVE free
-        val budget = SpaceBudget(App.instance.cacheDir.usableSpace - RESERVE)
+        // a small archive can unpack to more than the phone holds, so stop before storage runs low
+        val storage = App.instance.getSystemService(StorageManager::class.java)
+        val budget = SpaceBudget(storage.getAllocatableBytes(storage.getUuidForPath(App.instance.cacheDir)))
         fun sink(file: File) = budget.wrap(file.outputStream())
         try {
             if (ArchiveKind.of(archive) == ArchiveKind.RAR) {
