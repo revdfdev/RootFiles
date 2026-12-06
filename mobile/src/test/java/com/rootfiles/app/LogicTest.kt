@@ -18,6 +18,7 @@ import com.rootfiles.app.fs.SortOrder
 import com.rootfiles.app.ops.ArchiveKind
 import com.rootfiles.app.shell.LsParser
 import com.rootfiles.app.shell.Root
+import com.rootfiles.app.shell.RootManager
 import com.rootfiles.app.shell.ShellSession
 import com.rootfiles.app.shell.quote
 import com.rootfiles.app.ui.PropertiesDialogs
@@ -318,5 +319,20 @@ class LogicTest {
         val error = runCatching { budget.wrap(second).use { it.write(1) } }.exceptionOrNull()
         assertTrue(error is IOException)
         assertEquals(0, second.size())
+    }
+
+    // --- root managers -----------------------------------------------------------------------
+
+    @Test fun findsTheInstalledRootManager() {
+        assertEquals(RootManager.MAGISK to "com.topjohnwu.magisk", RootManager.find { it == "com.topjohnwu.magisk" })
+        // Magisk forks install under their own names
+        assertEquals(RootManager.MAGISK to "io.github.vvb2060.magisk", RootManager.find { it == "io.github.vvb2060.magisk" })
+        assertEquals(RootManager.KERNELSU to "me.weishu.kernelsu", RootManager.find { it == "me.weishu.kernelsu" })
+        assertEquals(RootManager.KERNELSU_NEXT to "com.rifsxd.ksunext", RootManager.find { it == "com.rifsxd.ksunext" })
+        assertEquals(RootManager.SUKISU to "com.sukisu.ultra", RootManager.find { it == "com.sukisu.ultra" })
+        assertEquals(RootManager.APATCH to "me.bmax.apatch", RootManager.find { it == "me.bmax.apatch" })
+        assertNull(RootManager.find { false })
+        // each one says where Root Files is turned on
+        RootManager.entries.forEach { assertTrue(it.steps.startsWith("Open ${it.label}") && "Superuser" in it.steps) }
     }
 }

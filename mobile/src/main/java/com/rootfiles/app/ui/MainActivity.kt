@@ -59,6 +59,7 @@ import com.rootfiles.app.ops.ArchiveKind
 import com.rootfiles.app.ops.Cancelled
 import com.rootfiles.app.ops.Transfer
 import com.rootfiles.app.shell.Root
+import com.rootfiles.app.shell.RootManager
 import com.rootfiles.app.shell.ShizukuAccess
 import com.rootfiles.app.theme.ThemeActivity
 import com.rootfiles.app.theme.dp
@@ -111,7 +112,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         if (savedInstanceState == null) {
             handle(intent)
         }
-        if (Root.state == Root.State.UNKNOWN) startRoot()
+        if (Root.state == Root.State.UNKNOWN) startRoot(automatic = true)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -179,20 +180,59 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
     }
 
-    private fun startRoot() {
+    /** [automatic] is the check at app start, which explains a missing allowance only once per run. */
+    private fun startRoot(automatic: Boolean = false) {
         background({ Root.request() }) { result ->
             Session.markStale()
             reload()
-            if (Root.state == Root.State.DENIED && !isFinishing) {
-                val reason = Root.failure?.let { "\n\nsu said: $it" }.orEmpty()
+            if (!isFinishing) explainRoot(automatic)
+            result.exceptionOrNull()?.let { toast(it.message ?: "Root check failed") }
+        }
+    }
+
+    /**
+     * Magisk 31.1+, KernelSU and APatch don't ask: until Root Files is turned on in them, "su" refuses
+     * it or isn't there at all. Say where to turn it on rather than leaving protected folders shut.
+     */
+    private fun explainRoot(automatic: Boolean) {
+        val state = Root.state
+        if (state != Root.State.DENIED && state != Root.State.MISSING) return
+        if (automatic && rootExplained) return
+        val reason = Root.failure?.let { "\n\nsu said: $it" }.orEmpty()
+        val found = RootManager.find { isInstalled(it) }
+        when {
+            found != null -> {
+                rootExplained = true
+                val (manager, pkg) = found
+                val dialog = Dialogs.builder(this).setTitle("Allow root for Root Files")
+                    .setMessage(
+                        "To open protected folders, Root Files needs root. ${manager.steps} Then tap Try again." +
+                            "$reason\n\nEverything else keeps working.",
+                    )
+                    .setPositiveButton("Try again") { _, _ -> startRoot() }
+                    .setNegativeButton("Not now", null)
+                packageManager.getLaunchIntentForPackage(pkg)?.let { open ->
+                    dialog.setNeutralButton("Open ${manager.label}") { _, _ -> startActivity(open) }
+                }
+                dialog.show()
+            }
+            state == Root.State.DENIED -> {
+                rootExplained = true
                 Dialogs.message(
                     this, "Root not allowed",
                     "To open protected folders, allow Root Files in your root manager." +
                         "$reason\n\nEverything else keeps working.",
                 )
             }
-            result.exceptionOrNull()?.let { toast(it.message ?: "Root check failed") }
+            // no "su" and no root manager: this phone isn't rooted, nothing to explain
         }
+    }
+
+    private fun isInstalled(pkg: String) = try {
+        packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
     }
 
     // --- Incoming requests -----------------------------------------------------------
@@ -1215,6 +1255,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     companion object {
+        /** The root help was shown in this run of the app. */
+        private var rootExplained = false
         const val EXTRA_PATH = "io.github.revdfdev.rootfiles.PATH"
         const val EXTRA_KEY = "io.github.revdfdev.rootfiles.KEY"
     }
