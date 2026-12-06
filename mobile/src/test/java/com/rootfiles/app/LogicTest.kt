@@ -1,6 +1,7 @@
 package com.rootfiles.app
 
 import com.rootfiles.app.data.PasswordForm
+import com.rootfiles.app.data.Prefs
 import com.rootfiles.app.fs.ArchiveFs
 import com.rootfiles.app.fs.EntryComparator
 import com.rootfiles.app.fs.FileEntry
@@ -254,5 +255,14 @@ class LogicTest {
     @Test fun offersEncryptionToSmbServers() {
         // without it no cipher is negotiated, so servers that encrypt or require encryption are ignored
         assertTrue(SmbFs.config.isEncryptData)
+    }
+
+    // --- requests from other apps ------------------------------------------------------------
+
+    @Test fun trustsOnlyShortcutsWithTheKey() {
+        assertTrue(Prefs.sameKey("k-123", "k-123"))
+        assertFalse(Prefs.sameKey("k-999", "k-123"))
+        assertFalse(Prefs.sameKey(null, "k-123"))
+        assertFalse(Prefs.sameKey("", "k-123"))
     }
 }

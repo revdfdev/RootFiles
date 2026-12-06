@@ -108,9 +108,9 @@ object Opener {
         context.startActivity(Intent(context, DatabaseActivity::class.java).putExtra(DatabaseActivity.PATH, entry.path))
     }
 
-    fun openAs(activity: MainActivity, entry: FileEntry) {
+    fun openAs(activity: MainActivity, entry: FileEntry, readOnly: Boolean = false) {
         val choices = mutableListOf(
-            Dialogs.Choice("As text", FileType.TEXT.icon) { text(activity, entry, readOnly = false) },
+            Dialogs.Choice("As text", FileType.TEXT.icon) { text(activity, entry, readOnly) },
             Dialogs.Choice("As a picture", FileType.IMAGE.icon) { external(activity, entry, "image/*") },
             Dialogs.Choice("As sound", FileType.MUSIC.icon) { external(activity, entry, "audio/*") },
             Dialogs.Choice("As video", FileType.VIDEO.icon) { external(activity, entry, "video/*") },

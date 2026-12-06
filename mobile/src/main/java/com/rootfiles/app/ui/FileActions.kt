@@ -309,6 +309,7 @@ class FileActions(private val activity: MainActivity) {
         val intent = Intent(activity, MainActivity::class.java)
             .setAction(Intent.ACTION_VIEW)
             .putExtra(MainActivity.EXTRA_PATH, entry.path)
+            .putExtra(MainActivity.EXTRA_KEY, Prefs.shortcutKey)
         val info = ShortcutInfoCompat.Builder(activity, "path:${entry.path}")
             .setShortLabel(entry.name)
             .setIcon(IconCompat.createWithResource(activity, R.mipmap.ic_launcher))

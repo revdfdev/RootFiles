@@ -206,12 +206,14 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         intent.action = Intent.ACTION_MAIN
         val ownLink = data?.scheme == "content" && data.authority == "$packageName.files" &&
             data.path.orEmpty().startsWith("/device/")
+        // any app can send these, and they open with root, so only our own shortcuts may edit
         when {
-            shortcut != null -> openIncoming(shortcut, readOnly = false)
+            shortcut != null && Prefs.isShortcutKey(intent.getStringExtra(EXTRA_KEY)) -> openIncoming(shortcut, readOnly = false)
+            shortcut != null -> toast("This shortcut no longer works. Add the file to the home screen again.", true)
             data == null -> Unit
-            data.scheme == "file" -> data.path?.let { openIncoming(it, readOnly = false) }
-            // one of our own links: work on the file itself, not on a copy
-            ownLink -> openIncoming("/" + data.path.orEmpty().removePrefix("/device/"), readOnly = false)
+            data.scheme == "file" -> data.path?.let { openIncoming(it, readOnly = true) }
+            // one of our own links: show the file itself, not a copy
+            ownLink -> openIncoming("/" + data.path.orEmpty().removePrefix("/device/"), readOnly = true)
             data.scheme == "content" -> busy("One moment…", { importContent(data) }) { openIncoming(it, readOnly = true) }
         }
     }
@@ -237,7 +239,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                         Opener.isDatabase(entry) || FileType.of(entry) == FileType.DATABASE -> Opener.database(this, entry)
                         Opener.isText(entry) || Opener.mime(entry)?.startsWith("text/") == true ->
                             Opener.text(this, entry, readOnly)
-                        else -> Opener.openAs(this, entry)
+                        else -> Opener.openAs(this, entry, readOnly)
                     }
                 },
                 { toast(it.message ?: "Not found", true) },
@@ -1214,5 +1216,6 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
 
     companion object {
         const val EXTRA_PATH = "io.github.revdfdev.rootfiles.PATH"
+        const val EXTRA_KEY = "io.github.revdfdev.rootfiles.KEY"
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import com.rootfiles.app.fs.SortOrder
+import java.util.UUID
 
 /** [cell] is the narrowest a grid cell may be, in dp; the screen width decides the number of columns. */
 enum class ViewMode(val key: String, val label: String, val cell: Int) {
@@ -32,6 +33,14 @@ object Prefs {
     private fun flag(key: String, default: Boolean) = store.getBoolean(key, default)
     private fun text(key: String, default: String) = store.getString(key, default)?.takeIf { it.isNotBlank() } ?: default
     private fun put(key: String, value: String) = store.edit().putString(key, value).apply()
+
+    /** A secret only this app's home-screen shortcuts carry, so another app can't pass a path off as one. */
+    val shortcutKey: String
+        get() = store.getString("shortcut.key", null) ?: UUID.randomUUID().toString().also { put("shortcut.key", it) }
+
+    fun isShortcutKey(given: String?) = sameKey(given, shortcutKey)
+
+    internal fun sameKey(given: String?, key: String) = given != null && given == key
 
     var theme: String
         get() = text("theme", "system")
