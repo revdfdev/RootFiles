@@ -27,6 +27,23 @@ data class Server(
     }
 }
 
+/** Where a saved server keeps its password, newest form first. */
+internal enum class PasswordForm(val field: String) {
+    CURRENT("secret256"),
+    /** Sealed by versions whose key size was left to the device default. */
+    OLD("secret"),
+    /** Plain text, from the earliest versions. */
+    PLAIN("password");
+
+    val outdated get() = this == OLD || this == PLAIN
+    val sealed get() = this == CURRENT || this == OLD
+
+    companion object {
+        /** Null when the server has no password. */
+        fun of(fields: Set<String>) = entries.firstOrNull { it.field in fields }
+    }
+}
+
 enum class TabKind { ROOT, STORAGE, SD, USB, SMB, FOLDER, SEARCH }
 
 data class SavedTab(
@@ -44,8 +61,11 @@ object Store {
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("store", Context.MODE_PRIVATE)
-        // earlier versions kept server passwords as plain text
-        if (read("servers") { it.has("password") }.any { it }) saveServers(servers())
+        // earlier versions kept server passwords as plain text, then sealed them with a smaller key
+        // the old key goes only once the moved passwords are on disk, or a crash in between would lose them
+        if (read("servers") { form(it)?.outdated == true }.any { it } && serversEdit(servers()).commit()) {
+            Secrets.forgetOld()
+        }
     }
 
     private fun <T> read(key: String, map: (JSONObject) -> T): List<T> {
@@ -53,9 +73,10 @@ object Store {
         return (0 until array.length()).mapNotNull { runCatching { map(array.getJSONObject(it)) }.getOrNull() }
     }
 
-    private fun <T> write(key: String, items: List<T>, map: (T) -> JSONObject) {
-        prefs.edit().putString(key, JSONArray(items.map(map)).toString()).apply()
-    }
+    private fun <T> edit(key: String, items: List<T>, map: (T) -> JSONObject): SharedPreferences.Editor =
+        prefs.edit().putString(key, JSONArray(items.map(map)).toString())
+
+    private fun <T> write(key: String, items: List<T>, map: (T) -> JSONObject) = edit(key, items, map).apply()
 
     fun bookmarks(): List<Bookmark> = read("bookmarks") { Bookmark(it.getString("name"), it.getString("path"), it.getBoolean("dir")) }
 
@@ -72,23 +93,30 @@ object Store {
         )
     }
 
-    private fun password(server: JSONObject): String? = when {
-        server.has("password") -> server.getString("password")
-        server.has("secret") -> Secrets.open(server.getString("secret"))
-        else -> ""
+    private fun form(server: JSONObject) = PasswordForm.of(server.keys().asSequence().toSet())
+
+    private fun password(server: JSONObject): String? = when (val form = form(server)) {
+        PasswordForm.CURRENT -> Secrets.open(server.getString(form.field))
+        PasswordForm.OLD -> Secrets.openOld(server.getString(form.field))
+        PasswordForm.PLAIN -> server.getString(form.field)
+        null -> ""
     }
 
-    fun saveServers(list: List<Server>) {
+    fun saveServers(list: List<Server>) = serversEdit(list).apply()
+
+    private fun serversEdit(list: List<Server>): SharedPreferences.Editor {
         // a password that can no longer be read keeps its sealed form until it is entered again
-        val sealed = read("servers") { it.getString("id") to it.optString("secret") }.toMap()
-        write("servers", list) {
+        val sealed = read("servers") { o ->
+            o.getString("id") to form(o)?.takeIf { it.sealed }?.let { it.field to o.getString(it.field) }
+        }.toMap()
+        return edit("servers", list) {
             val secret = when {
-                it.password == null -> sealed[it.id]?.takeIf { s -> s.isNotEmpty() }
+                it.password == null -> sealed[it.id]
                 it.password.isEmpty() -> null
-                else -> Secrets.seal(it.password)
+                else -> PasswordForm.CURRENT.field to Secrets.seal(it.password)
             }
             JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("share", it.share)
-                .put("domain", it.domain).put("user", it.user).put("secret", secret)
+                .put("domain", it.domain).put("user", it.user).apply { secret?.let { (field, text) -> put(field, text) } }
         }
     }
 

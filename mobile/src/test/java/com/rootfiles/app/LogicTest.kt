@@ -1,5 +1,6 @@
 package com.rootfiles.app
 
+import com.rootfiles.app.data.PasswordForm
 import com.rootfiles.app.fs.ArchiveFs
 import com.rootfiles.app.fs.EntryComparator
 import com.rootfiles.app.fs.FileEntry
@@ -223,5 +224,27 @@ class LogicTest {
         assertTrue(Search.skipped("/sys/class", listOf("/proc", "/sys")))
         assertFalse(Search.skipped("/system", listOf("/proc", "/sys")))
         assertEquals("/a/c", Search.resolved(FileEntry("l", "/a/b/l", true, linkTarget = "../c")))
+    }
+
+    // --- saved passwords ---------------------------------------------------------------------
+
+    @Test fun tellsHowAPasswordIsSaved() {
+        assertEquals(PasswordForm.CURRENT, PasswordForm.of(setOf("id", "secret256")))
+        assertEquals(PasswordForm.OLD, PasswordForm.of(setOf("id", "secret")))
+        assertEquals(PasswordForm.PLAIN, PasswordForm.of(setOf("id", "password")))
+        assertNull(PasswordForm.of(setOf("id", "user")))
+        assertEquals(PasswordForm.CURRENT, PasswordForm.of(setOf("secret", "secret256")))
+    }
+
+    @Test fun movesOnlyOutdatedPasswords() {
+        assertTrue(PasswordForm.OLD.outdated)
+        assertTrue(PasswordForm.PLAIN.outdated)
+        assertFalse(PasswordForm.CURRENT.outdated)
+    }
+
+    @Test fun keepsOnlySealedPasswordsThatCantBeRead() {
+        assertTrue(PasswordForm.CURRENT.sealed)
+        assertTrue(PasswordForm.OLD.sealed)
+        assertFalse(PasswordForm.PLAIN.sealed)
     }
 }
