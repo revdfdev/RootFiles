@@ -192,24 +192,38 @@ class LogicTest {
         folder.deleteRecursively()
     }
 
+    /** Runs the root save on this computer, with this user standing in for root. */
+    private fun save(file: File, text: String, fakeBin: File? = null): Boolean {
+        val me = ShellSession(listOf("/bin/sh"), timeoutMillis = 10_000).run { run("id -u").out.single().also { close() } }
+        return save(file, text, me, fakeBin)
+    }
+
+    private fun save(file: File, text: String, root: String, fakeBin: File? = null): Boolean {
+        val process = ProcessBuilder("/bin/sh", "-c", RootFs.saveScript(file.path, root)).apply {
+            if (fakeBin != null) environment()["PATH"] = "${fakeBin.path}:${environment()["PATH"]}"
+        }.start()
+        process.outputStream.use { it.write(text.toByteArray()) }
+        return process.waitFor() == 0
+    }
+
+    private fun inode(file: File) = Files.getAttribute(file.toPath(), "unix:ino")
+
     @Test fun savingSwapsInTheWholeFileAndKeepsItsMode() {
         assumeTrue(File("/bin/sh").exists())
         val folder = Files.createTempDirectory("rf").toFile()
         val file = File(folder, "it's a file").apply { writeText("old") }
-        val shell = ShellSession(listOf("/bin/sh"), timeoutMillis = 10_000)
-        assertTrue(shell.run("chmod 640 ${quote(file.path)}").ok)
-        val temp = File(folder, "it's a file.rf-new").apply { writeText("new") }
-        assertTrue(shell.run(RootFs.replaceScript(file.path, temp.path)).ok)
+        Files.setPosixFilePermissions(file.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-r-----"))
+        val before = inode(file)
+        assertTrue(save(file, "new"))
         assertEquals("new", file.readText())
-        assertEquals("640", shell.run("stat -c %a ${quote(file.path)}").out.single())
-        assertFalse(temp.exists())
+        assertTrue(before != inode(file))
+        assertEquals("rw-r-----", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
+        assertEquals(listOf("it's a file"), folder.list()!!.toList())
         // a step that fails leaves the file as it was
-        val missing = File(folder, "gone.rf-new")
-        assertFalse(shell.run(RootFs.replaceScript(file.path, missing.path)).ok)
+        folder.setWritable(false)
+        assertFalse(save(file, "newer"))
         assertEquals("new", file.readText())
-        // and the long-running shell is still there for the next command
-        assertTrue(shell.run("true").ok)
-        shell.close()
+        folder.setWritable(true)
         folder.deleteRecursively()
     }
 
@@ -219,13 +233,48 @@ class LogicTest {
         val file = File(folder, "it's a file").apply { writeText("old") }
         val elsewhere = File(folder, "elsewhere").apply { writeText("keep") }
         Files.createSymbolicLink(File(folder, "it's a file.rf-new").toPath(), elsewhere.toPath())
-        val shell = ShellSession(listOf("/bin/sh"), timeoutMillis = 10_000)
-        val temp = shell.run(RootFs.tempCommand(file.path)).out.single()
-        assertTrue(shell.run("printf new > ${quote(temp)}").ok)
-        assertTrue(shell.run(RootFs.replaceScript(file.path, temp)).ok)
+        assertTrue(save(file, "new"))
         assertEquals("new", file.readText())
         assertEquals("keep", elsewhere.readText())
-        shell.close()
+        folder.deleteRecursively()
+    }
+
+    @Test fun inAFolderOthersCanChangeTheSaveWritesInPlace() {
+        // another app could swap a new file there for a link before its owner is set
+        assumeTrue(File("/bin/sh").exists())
+        val folder = Files.createTempDirectory("rf").toFile()
+        folder.setWritable(true, false)
+        val file = File(folder, "f").apply { writeText("old") }
+        val before = inode(file)
+        assertTrue(save(file, "new"))
+        assertEquals("new", file.readText())
+        assertEquals(before, inode(file))
+        assertEquals(listOf("f"), folder.list()!!.toList())
+        folder.deleteRecursively()
+    }
+
+    @Test fun withoutRootTheSaveWritesInPlace() {
+        // Shizuku's shell user can't give a new file another app's owner
+        assumeTrue(File("/bin/sh").exists())
+        val folder = Files.createTempDirectory("rf").toFile()
+        val file = File(folder, "f").apply { writeText("old") }
+        val before = inode(file)
+        assertTrue(save(file, "new", root = "0"))
+        assertEquals("new", file.readText())
+        assertEquals(before, inode(file))
+        folder.deleteRecursively()
+    }
+
+    @Test fun aFileThatCantBeReplacedIsWrittenInPlace() {
+        // a file a Magisk module mounts over refuses "mv" with "busy"
+        assumeTrue(File("/bin/sh").exists())
+        val folder = Files.createTempDirectory("rf").toFile()
+        val bin = File(folder, "bin").apply { mkdir() }
+        File(bin, "mv").apply { writeText("#!/bin/sh\necho busy >&2\nexit 1\n"); setExecutable(true) }
+        val file = File(folder, "f").apply { writeText("old") }
+        assertTrue(save(file, "new", bin))
+        assertEquals("new", file.readText())
+        assertEquals(listOf("bin", "f"), folder.list()!!.sorted())
         folder.deleteRecursively()
     }
 

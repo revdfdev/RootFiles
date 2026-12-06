@@ -120,9 +120,12 @@ object RootFs : FileSystem {
         }
     }
 
-    override fun write(path: String): OutputStream {
-        // "cat >" keeps the owner and permissions of a file that is already there
-        val process = Root.stream("cat > ${quote(path)}")
+    // "cat >" keeps the owner and permissions of a file that is already there
+    override fun write(path: String): OutputStream = streamTo("cat > ${quote(path)}", path)
+
+    /** Feeds what is written to [script]'s input; closing fails with its error text when it doesn't succeed. */
+    private fun streamTo(script: String, path: String): OutputStream {
+        val process = Root.stream(script)
         return object : FilterOutputStream(process.outputStream) {
             private var closed = false
             override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
@@ -154,46 +157,45 @@ object RootFs : FileSystem {
         if (millis > 0) Root.run("touch -m -d @${millis / 1000} ${quote(path)}")
     }
 
-    override fun replace(path: String, data: ByteArray) {
-        // through a link, the save goes to the file it points to, as "cat >" did
-        val real = Root.run("readlink -f ${quote(path)}").out.singleOrNull()?.ifEmpty { null } ?: path
-        val temp = Root.check(tempCommand(real)).out.single()
-        try {
-            write(temp).use { it.write(data) }
-        } catch (e: IOException) {
-            Root.run("rm -f ${quote(temp)}")
-            throw e
-        }
-        Root.check(replaceScript(real, temp))
-    }
+    override fun replace(path: String, data: ByteArray) = streamTo(saveScript(path), path).use { it.write(data) }
 
     /**
-     * Makes a new, empty file next to [path] and prints its path. Its name can't be guessed, so a
-     * link left at a known name can't send the root write somewhere else.
+     * Saves its input to [path] in one run; through a link, to the file it points to.
+     *
+     * As [root], in a folder only [root] can change, the new version is written next to the file
+     * under a name that can't be guessed, given the file's owner, permissions and SELinux label, and
+     * moved over it in one step, so a save that is cut off leaves the old file whole. Anywhere else
+     * it is written in place: in a folder another app can change, that app could swap the new
+     * version for a link before its owner is set, and without root the owner can't be set at all.
+     * A file mounted over (by a Magisk module) can't be replaced either, so it is written into.
+     * It runs in a subshell, so its "exit" never ends a long-running shell.
      */
-    internal fun tempCommand(path: String) = "mktemp ${quote("$path.rf-new.XXXXXX")}"
-
-    /**
-     * Gives [temp] the owner, permissions and SELinux label of [path], then moves it over [path] in
-     * one step, so a save that is cut off leaves the old file whole. Any failure removes [temp].
-     * It runs in a subshell, so its "exit" never ends the long-running root shell.
-     */
-    internal fun replaceScript(path: String, temp: String) = """
+    internal fun saveScript(path: String, root: String = "0") = """
         (
-        f=${quote(path)}; t=${quote(temp)}
-        fail() { rm -f "${'$'}t"; echo "${'$'}1" >&2; exit 1; }
-        [ -f "${'$'}t" ] || fail "The new version was not written"
+        f=${'$'}(readlink -f ${quote(path)}) && [ -n "${'$'}f" ] || f=${quote(path)}
+        d=${'$'}{f%/*}
+        set -- ${'$'}(stat -c '%u %A' "${'$'}{d:-/}" 2>/dev/null)
+        swap=
+        case "${'$'}(id -u) ${'$'}1 ${'$'}2" in
+          "$root $root "?????w*|"$root $root "????????w*) ;;
+          "$root $root "*) swap=1 ;;
+        esac
+        if [ -z "${'$'}swap" ]; then cat > "${'$'}f"; exit; fi
+        t=
+        fail() { [ -z "${'$'}t" ] || rm -f "${'$'}t"; echo "${'$'}1" >&2; exit 1; }
+        t=${'$'}(mktemp "${'$'}f.rf-new.XXXXXX") || fail "Could not create the new version"
+        cat > "${'$'}t" || fail "The new version was not written"
         if [ -e "${'$'}f" ]; then
           owner=${'$'}(stat -c %u:%g "${'$'}f") && chown "${'$'}owner" "${'$'}t" || fail "Could not give the new version the file's owner"
           mode=${'$'}(stat -c %a "${'$'}f") && chmod "${'$'}mode" "${'$'}t" || fail "Could not give the new version the file's permissions"
-          # chcon only when the labels differ: Shizuku's shell user may not run it at all
+          # chcon only when the labels differ: it may not be allowed even as root
           label=${'$'}(stat -c %C "${'$'}f" 2>/dev/null) || label=
           case "${'$'}label" in
             ""|"?"|"${'$'}(stat -c %C "${'$'}t" 2>/dev/null)") ;;
             *) chcon "${'$'}label" "${'$'}t" || fail "Could not give the new version the file's SELinux label (${'$'}label)" ;;
           esac
         fi
-        mv -f "${'$'}t" "${'$'}f" || fail "Could not put the new version in place"
+        mv -f "${'$'}t" "${'$'}f" 2>/dev/null || { cat "${'$'}t" > "${'$'}f" && rm -f "${'$'}t"; } || fail "Could not save ${'$'}f"
         )
     """.trimIndent()
 }
