@@ -11,6 +11,7 @@ import com.rootfiles.app.theme.Colours
 import com.rootfiles.app.fs.KnownFolders
 import com.rootfiles.app.fs.Mounts
 import com.rootfiles.app.fs.Paths
+import com.rootfiles.app.fs.SpaceBudget
 import com.rootfiles.app.fs.SmbFs
 import com.rootfiles.app.fs.SortOrder
 import com.rootfiles.app.ops.ArchiveKind
@@ -26,7 +27,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 class LogicTest {
@@ -279,5 +282,19 @@ class LogicTest {
         assertFalse(Prefs.sameKey("k-999", "k-123"))
         assertFalse(Prefs.sameKey(null, "k-123"))
         assertFalse(Prefs.sameKey("", "k-123"))
+    }
+
+    // --- archives ----------------------------------------------------------------------------
+
+    @Test fun stopsUnpackingBeforeTheSpaceRunsOut() {
+        val budget = SpaceBudget(10)
+        val first = ByteArrayOutputStream()
+        budget.wrap(first).use { it.write(ByteArray(6)); it.write(ByteArray(4)) }
+        assertEquals(10, first.size())
+        // the limit covers every file of the unpack, not each file on its own
+        val second = ByteArrayOutputStream()
+        val error = runCatching { budget.wrap(second).use { it.write(1) } }.exceptionOrNull()
+        assertTrue(error is IOException)
+        assertEquals(0, second.size())
     }
 }

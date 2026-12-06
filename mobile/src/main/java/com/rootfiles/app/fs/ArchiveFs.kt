@@ -10,6 +10,7 @@ import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FilterInputStream
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -21,6 +22,7 @@ class PasswordRequired(val archive: String) : IOException("This archive is locke
 /** Read-only browsing inside zip, tar, rar and 7z files. */
 object ArchiveFs : FileSystem {
     private const val BLOCK = 64 * 1024
+    private const val RESERVE = 1024L * 1024 * 1024
 
     private class Index(val stamp: String, val file: File, val entries: Map<String, FileEntry>)
 
@@ -168,41 +170,50 @@ object ArchiveFs : FileSystem {
             dir.deleteRecursively()
             dir.mkdirs()
         }
-        if (ArchiveKind.of(archive) == ArchiveKind.RAR) {
-            rar(index.file) { name, isDir, _, _, copy ->
-                if (!isDir) target(name)?.let { if (!complete) it.outputStream().use(copy) }
-            }
-        } else if (ArchiveKind.of(archive) == ArchiveKind.TAR) {
-            ArchiveKind.openTar(archive, index.file.inputStream()).use { tar ->
-                while (true) {
-                    val entry = tar.nextEntry ?: break
-                    if (entry.isDirectory) continue
-                    val file = target(entry.name) ?: continue
-                    if (!complete) file.outputStream().use { tar.copyTo(it) }
+        // a small archive can unpack to more than the phone holds, so always leave RESERVE free
+        val budget = SpaceBudget(App.instance.cacheDir.usableSpace - RESERVE)
+        fun sink(file: File) = budget.wrap(file.outputStream())
+        try {
+            if (ArchiveKind.of(archive) == ArchiveKind.RAR) {
+                rar(index.file) { name, isDir, _, _, copy ->
+                    if (!isDir) target(name)?.let { if (!complete) sink(it).use(copy) }
                 }
-            }
-        } else {
-            try {
-              sevenZ(archive, index.file).use { seven ->
-                while (true) {
-                    val entry = seven.nextEntry ?: break
-                    if (entry.isDirectory) continue
-                    val file = target(entry.name) ?: continue
-                    if (!complete) {
-                        file.outputStream().use { out ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = seven.read(buffer)
-                                if (n < 0) break
-                                out.write(buffer, 0, n)
+            } else if (ArchiveKind.of(archive) == ArchiveKind.TAR) {
+                ArchiveKind.openTar(archive, index.file.inputStream()).use { tar ->
+                    while (true) {
+                        val entry = tar.nextEntry ?: break
+                        if (entry.isDirectory) continue
+                        val file = target(entry.name) ?: continue
+                        if (!complete) sink(file).use { tar.copyTo(it) }
+                    }
+                }
+            } else {
+                try {
+                    sevenZ(archive, index.file).use { seven ->
+                        while (true) {
+                            val entry = seven.nextEntry ?: break
+                            if (entry.isDirectory) continue
+                            val file = target(entry.name) ?: continue
+                            if (!complete) {
+                                sink(file).use { out ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val n = seven.read(buffer)
+                                        if (n < 0) break
+                                        out.write(buffer, 0, n)
+                                    }
+                                }
                             }
                         }
                     }
+                } catch (e: org.apache.commons.compress.PasswordRequiredException) {
+                    throw PasswordRequired(archive)
                 }
-              }
-            } catch (e: org.apache.commons.compress.PasswordRequiredException) {
-                throw PasswordRequired(archive)
             }
+        } catch (e: Throwable) {
+            // a half-unpacked archive would only hold on to the space it took
+            if (!complete) dir.deleteRecursively()
+            throw e
         }
         done.createNewFile()
         return files
@@ -262,4 +273,28 @@ object ArchiveFs : FileSystem {
     override fun mkdir(path: String) = readOnly()
     override fun delete(path: String) = readOnly()
     override fun rename(from: String, to: String) = readOnly()
+}
+
+/** Counts the bytes of one unpack across all its files, and fails before more than [limit] are written. */
+internal class SpaceBudget(private val limit: Long) {
+    private var used = 0L
+
+    fun wrap(out: OutputStream): OutputStream = object : FilterOutputStream(out) {
+        override fun write(b: Int) {
+            take(1)
+            out.write(b)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            take(len)
+            out.write(b, off, len)
+        }
+    }
+
+    private fun take(bytes: Int) {
+        if (used + bytes > limit) {
+            throw IOException("There isn't enough free space to open this archive. It unpacks to more than the space left on this phone.")
+        }
+        used += bytes
+    }
 }
