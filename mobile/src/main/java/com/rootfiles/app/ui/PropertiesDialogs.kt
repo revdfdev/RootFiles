@@ -26,6 +26,7 @@ import com.rootfiles.app.shell.quote
 import com.rootfiles.app.theme.dp
 import com.rootfiles.app.theme.themeColor
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 
 object PropertiesDialogs {
@@ -49,7 +50,7 @@ object PropertiesDialogs {
         if (!entry.isDir) {
             val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(entry.extension)
             rows.add("Type" to (mime ?: "unknown"))
-            rows.add("MD5" to "Touch to work out")
+            checksums.forEach { rows.add(it to "Touch to work out") }
         }
         val (view, values) = Dialogs.table(context, rows)
         val open = java.util.concurrent.atomic.AtomicBoolean(true)
@@ -67,13 +68,17 @@ object PropertiesDialogs {
         if (local) {
             background({ contextOf(entry.path) }) { values["SELinux label"]?.text = it.getOrNull() ?: "N/A" }
         }
-        values["MD5"]?.let { md5 ->
-            md5.setOnClickListener {
-                if (md5.text.length == 32) {
-                    context.copyText(md5.text.toString())
+        for (algorithm in checksums) {
+            val cell = values[algorithm] ?: continue
+            val length = MessageDigest.getInstance(algorithm).digestLength * 2
+            cell.setOnClickListener {
+                if (cell.text.length == length) {
+                    context.copyText(cell.text.toString())
                 } else {
-                    md5.text = "calculating…"
-                    background({ md5(entry) { open.get() } }) { md5.text = it.getOrElse { e -> e.message ?: "failed" } }
+                    cell.text = "calculating…"
+                    background({ Fs.of(entry.path).read(entry.path).use { checksum(it, algorithm) { open.get() } } }) {
+                        cell.text = it.getOrElse { e -> e.message ?: "failed" }
+                    }
                 }
             }
         }
@@ -106,15 +111,17 @@ object PropertiesDialogs {
         return total
     }
 
-    private fun md5(entry: FileEntry, open: () -> Boolean): String {
-        val digest = MessageDigest.getInstance("MD5")
-        Fs.of(entry.path).read(entry.path).use { input ->
-            val buffer = ByteArray(128 * 1024)
-            while (open()) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                digest.update(buffer, 0, n)
-            }
+    /** MD5 for older download pages, SHA-256 for checking a file hasn't been tampered with. */
+    private val checksums = listOf("MD5", "SHA-256")
+
+    /** Hex digest of [input]; stops early once [open] turns false. */
+    internal fun checksum(input: InputStream, algorithm: String, open: () -> Boolean = { true }): String {
+        val digest = MessageDigest.getInstance(algorithm)
+        val buffer = ByteArray(128 * 1024)
+        while (open()) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }

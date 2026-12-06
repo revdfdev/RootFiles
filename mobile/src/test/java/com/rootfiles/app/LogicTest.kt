@@ -109,6 +109,14 @@ class LogicTest {
         assertEquals("chown -R 'system:shell' '/a b'", PropertiesDialogs.chownScript("/a b", "system", "shell", true))
     }
 
+    @Test fun checksumsMatchKnownValues() {
+        assertEquals("900150983cd24fb0d6963f7d28e17f72", PropertiesDialogs.checksum("abc".byteInputStream(), "MD5"))
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            PropertiesDialogs.checksum("abc".byteInputStream(), "SHA-256"),
+        )
+    }
+
     // --- formatting and sorting -------------------------------------------------------------
 
     @Test fun permissionsRoundTrip() {
