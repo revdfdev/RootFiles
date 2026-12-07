@@ -28,6 +28,8 @@ The first run creates your signing key in `~/RootFiles-signing/`. Back it up wit
 On <https://github.com/revdfdev/RootFiles/releases>, create a release from the tag `v1.0.0` and
 attach `dist/root-files-1.0.0-release.apk`. Keep "release" in the file name.
 
+Never replace an APK on a published release, even minutes later: stores may already have it. Fix it with a new version.
+
 ## 4. ShizuStore
 
 ShizuStore lists what is in [awesome-shizuku](https://github.com/timschneeb/awesome-shizuku) and
