@@ -1,0 +1,1 @@
+- Prepare release builds for F-Droid by excluding embedded VCS metadata.
