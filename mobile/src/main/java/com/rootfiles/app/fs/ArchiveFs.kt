@@ -23,14 +23,35 @@ class PasswordRequired(val archive: String) : IOException("This archive is locke
 /** Read-only browsing inside zip, tar, rar and 7z files. */
 object ArchiveFs : FileSystem {
     private const val BLOCK = 64 * 1024
+    internal const val MAX_CACHED_INDEXES = 16
+    internal const val MAX_CACHED_PASSWORDS = 16
+    internal const val MAX_UNPACKED_DIRS = 4
 
     private class Index(val stamp: String, val file: File, val entries: Map<String, FileEntry>)
 
-    private val cache = HashMap<String, Index>()
-    private val passwords = HashMap<String, CharArray>()
+    private val cache = lruMap<String, Index>(MAX_CACHED_INDEXES)
+    private val passwords = lruMap<String, CharArray>(MAX_CACHED_PASSWORDS) { it.fill('\u0000') }
+
+    internal fun <K, V> lruMap(limit: Int, onEvict: (V) -> Unit = {}): MutableMap<K, V> =
+        object : LinkedHashMap<K, V>(limit, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>): Boolean {
+                if (size <= limit) return false
+                onEvict(eldest.value)
+                return true
+            }
+        }
+
+    internal fun pruneOldDirs(root: File, keep: File, maxDirs: Int = MAX_UNPACKED_DIRS) {
+        val dirs = root.listFiles()?.filter { it.isDirectory } ?: return
+        if (dirs.size <= maxDirs) return
+        val victims = dirs.filter { it.absolutePath != keep.absolutePath }.sortedBy { it.lastModified() }
+        for (dir in victims.take(dirs.size - maxDirs)) dir.deleteRecursively()
+    }
 
     fun setPassword(archive: String, password: String) {
-        passwords[archive] = password.toCharArray()
+        synchronized(passwords) {
+            passwords.put(archive, password.toCharArray())?.fill('\u0000')
+        }
         synchronized(cache) { cache.remove(archive) }
     }
 
@@ -103,10 +124,12 @@ object ArchiveFs : FileSystem {
         return parts.joinToString("/")
     }
 
-    private fun zip(archive: String, file: File) = ZipFile(file).apply { passwords[archive]?.let { setPassword(it) } }
+    private fun passwordFor(archive: String): CharArray? = synchronized(passwords) { passwords[archive]?.copyOf() }
+
+    private fun zip(archive: String, file: File) = ZipFile(file).apply { passwordFor(archive)?.let { setPassword(it) } }
 
     private fun sevenZ(archive: String, file: File): SevenZFile = try {
-        SevenZFile.builder().setFile(file).apply { passwords[archive]?.let { setPassword(it) } }.get()
+        SevenZFile.builder().setFile(file).apply { passwordFor(archive)?.let { setPassword(it) } }.get()
     } catch (e: org.apache.commons.compress.PasswordRequiredException) {
         throw PasswordRequired(archive)
     }
@@ -138,7 +161,7 @@ object ArchiveFs : FileSystem {
                 ArchiveKind.ZIP -> {
                     val zip = zip(archive, file)
                     val header = zip.fileHeaders.firstOrNull { safeName(it.fileName) == inner } ?: missing()
-                    if (header.isEncrypted && passwords[archive] == null) throw PasswordRequired(archive)
+                    if (header.isEncrypted && passwordFor(archive) == null) throw PasswordRequired(archive)
                     closing(zip.getInputStream(header)) { zip.close() }
                 }
                 ArchiveKind.TAR, ArchiveKind.SEVEN_Z, ArchiveKind.RAR -> (unpacked(archive)[inner] ?: missing()).inputStream()
@@ -217,6 +240,7 @@ object ArchiveFs : FileSystem {
             throw e
         }
         done.createNewFile()
+        pruneOldDirs(File(App.instance.cacheDir, "unpacked"), dir)
         return files
     }
 

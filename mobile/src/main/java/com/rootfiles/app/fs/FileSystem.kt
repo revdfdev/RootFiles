@@ -132,11 +132,19 @@ object RootFs : FileSystem {
             override fun close() {
                 if (closed) return
                 closed = true
-                super.close()
-                if (process.waitFor() != 0) {
-                    throw IOException(process.errorStream.bufferedReader().readText().trim().ifEmpty { "Could not write $path" })
-                }
+                finishStreamWrite(process, path) { super.close() }
             }
+        }
+    }
+
+    internal fun finishStreamWrite(process: Process, path: String, closeStream: () -> Unit) {
+        try {
+            closeStream()
+            if (process.waitFor() != 0) {
+                throw IOException(process.errorStream.bufferedReader().readText().trim().ifEmpty { "Could not write $path" })
+            }
+        } finally {
+            process.destroy()
         }
     }
 
@@ -277,6 +285,7 @@ object DeviceFs : FileSystem {
 object Fs {
     fun of(path: String): FileSystem = when {
         Paths.isSmb(path) -> SmbFs
+        Paths.isSaf(path) -> SafFs
         Paths.isArchive(path) -> ArchiveFs
         else -> DeviceFs
     }

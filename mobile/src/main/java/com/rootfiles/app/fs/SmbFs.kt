@@ -42,7 +42,11 @@ object SmbFs : FileSystem {
         val (id, shareName) = parts
         val inner = parts.getOrElse(2) { "" }.replace('/', '\\')
         val key = "$id/$shareName"
-        shares[key]?.let { if (it.isConnected) return Location(it, inner) }
+        shares[key]?.let {
+            if (it.isConnected) return Location(it, inner)
+            closeQuietly { it.close() }
+            shares.remove(key)
+        }
         val server = Store.servers().firstOrNull { it.id == id } ?: throw IOException("That server is no longer saved")
         val guest = server.user.isEmpty()
         val auth = if (guest) {
@@ -71,7 +75,21 @@ object SmbFs : FileSystem {
         throw IOException("$name let you in as a guest. Leave the user name blank to connect as a guest (Edit the server).")
     }
 
-    fun forget() = synchronized(this) { shares.clear() }
+    @Synchronized
+    fun forget() = closeShares(shares) { it.close() }
+
+    internal fun <T> closeShares(entries: MutableMap<String, T>, close: (T) -> Unit) {
+        entries.values.forEach { closeQuietly { close(it) } }
+        entries.clear()
+    }
+
+    private inline fun closeQuietly(close: () -> Unit) {
+        try {
+            close()
+        } catch (_: IOException) {
+            // already disconnected
+        }
+    }
 
     private fun <T> guard(block: () -> T): T = try {
         block()
