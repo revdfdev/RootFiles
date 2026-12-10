@@ -12,12 +12,23 @@ object Paths {
         .takeUnless { it == "/dev/null" } ?: "/storage/emulated/0"
 
     const val SMB = "smb://"
+    const val SAF = "saf://"
     const val ARCHIVE = "arc://"
     const val ARCHIVE_SEP = "!/"
 
     fun isSmb(path: String) = path.startsWith(SMB)
+    fun isSaf(path: String) = path.startsWith(SAF)
     fun isArchive(path: String) = path.startsWith(ARCHIVE)
     fun isLocal(path: String) = path.startsWith("/")
+
+    fun safRoot(id: String) = "$SAF$id"
+
+    /** The saved SAF tree id and the relative path inside it ("" is the top). */
+    fun splitSaf(path: String): Pair<String, String> {
+        val rest = path.removePrefix(SAF).trim('/')
+        val slash = rest.indexOf('/')
+        return if (slash < 0) rest to "" else rest.substring(0, slash) to rest.substring(slash + 1)
+    }
 
     fun archiveRoot(file: String) = "$ARCHIVE$file$ARCHIVE_SEP"
 
@@ -53,6 +64,14 @@ object Paths {
             val rest = path.removePrefix(SMB).trimEnd('/')
             // server/share is the top of a share
             return if (rest.count { it == '/' } < 2) null else SMB + rest.substringBeforeLast('/')
+        }
+        if (isSaf(path)) {
+            val (id, inner) = splitSaf(path)
+            return when {
+                inner.isEmpty() -> null
+                '/' !in inner -> safRoot(id)
+                else -> "$SAF$id/${inner.substringBeforeLast('/')}"
+            }
         }
         val trimmed = path.trimEnd('/')
         if (trimmed.isEmpty()) return null

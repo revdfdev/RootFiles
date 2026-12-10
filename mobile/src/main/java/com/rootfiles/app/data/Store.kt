@@ -50,7 +50,15 @@ internal enum class PasswordForm(val field: String) {
 /** A server's password as it is on disk: its form, the text in that form, and what it reads back as. */
 internal data class StoredPassword(val form: PasswordForm, val text: String, val password: String?)
 
-enum class TabKind { ROOT, STORAGE, SD, USB, SMB, FOLDER, SEARCH }
+data class SafPlace(
+    val id: String,
+    val name: String,
+    val uri: String,
+) {
+    val path get() = "saf://$id"
+}
+
+enum class TabKind { ROOT, STORAGE, SD, USB, SMB, SAF, FOLDER, SEARCH }
 
 data class SavedTab(
     val kind: TabKind,
@@ -178,4 +186,12 @@ object Store {
     }
 
     fun currentTab() = prefs.getInt("openTabIndex", 0)
+
+    fun safPlaces(): List<SafPlace> = read("safPlaces") {
+        SafPlace(it.getString("id"), it.getString("name"), it.getString("uri"))
+    }
+
+    fun saveSafPlaces(list: List<SafPlace>) = write("safPlaces", list) {
+        JSONObject().put("id", it.id).put("name", it.name).put("uri", it.uri)
+    }
 }

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.SpannableStringBuilder
@@ -38,6 +39,7 @@ import com.google.android.material.tabs.TabLayoutMediator
 import com.rootfiles.app.BuildInfo
 import com.rootfiles.app.R
 import com.rootfiles.app.data.Prefs
+import com.rootfiles.app.data.SafPlace
 import com.rootfiles.app.data.Server
 import com.rootfiles.app.data.Store
 import com.rootfiles.app.data.TabKind
@@ -53,6 +55,7 @@ import com.rootfiles.app.fs.Mount
 import com.rootfiles.app.fs.Mounts
 import com.rootfiles.app.fs.PasswordRequired
 import com.rootfiles.app.fs.Paths
+import com.rootfiles.app.fs.SafFs
 import com.rootfiles.app.fs.SmbFs
 import com.rootfiles.app.fs.SortOrder
 import com.rootfiles.app.ops.ArchiveKind
@@ -88,6 +91,10 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private val pickSafTree = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) addSafTree(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -308,8 +315,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 { entry ->
                     if (entry.isDir) {
                         val tab = Session.tab
-                        if (tab == null || tab.kind == TabKind.SEARCH || Paths.isSmb(path) != Paths.isSmb(tab.path)) {
-                            openTab(TabKind.FOLDER, Paths.name(path), path)
+                        if (tab == null || tab.kind == TabKind.SEARCH || Paths.isSmb(path) != Paths.isSmb(tab.path) || Paths.isSaf(path) != Paths.isSaf(tab.path)) {
+                            openTab(if (Paths.isSaf(path)) TabKind.SAF else TabKind.FOLDER, Paths.name(path), path)
                         } else {
                             navigate(tab, path)
                         }
@@ -363,6 +370,13 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             else -> "$shares shares saved"
         }
         places.add(DrawerMenu.Item("Network", R.drawable.ic_server, shared) { servers() })
+        val safCount = Store.safPlaces().size
+        val safLabel = when (safCount) {
+            0 -> "Add a storage provider"
+            1 -> "1 folder saved"
+            else -> "$safCount folders saved"
+        }
+        places.add(DrawerMenu.Item("Other storage", R.drawable.ic_storage, safLabel) { safPlaces() })
         menu.section("Places", places)
         val saved = Store.bookmarks()
         val shortlist = saved.take(4).map { mark ->
@@ -464,6 +478,15 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 part("//${server?.name ?: "server"}/${pieces.getOrElse(1) { "" }}", at)
                 pieces.drop(2).forEach { at = "$at/$it"; text.append('/'); part(it, at) }
             }
+            Paths.isSaf(path) -> {
+                val (id, rel) = Paths.splitSaf(path)
+                val place = Store.safPlaces().firstOrNull { it.id == id }
+                var at = Paths.safRoot(id)
+                part(place?.name ?: "Other storage", at)
+                if (rel.isNotEmpty()) {
+                    rel.split('/').forEach { at = "$at/$it"; text.append('/'); part(it, at) }
+                }
+            }
             else -> {
                 val archive = if (Paths.isArchive(path)) Paths.splitArchive(path) else null
                 val real = archive?.first ?: path
@@ -549,6 +572,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
         item("Reload") {
             if (Paths.isSmb(tab.path)) SmbFs.forget()
+            if (Paths.isSaf(tab.path)) SafFs.forget()
             load(tab)
         }
         fun SubMenu.toggle(label: String, on: Boolean, run: () -> Unit) =
@@ -713,6 +737,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         choices.add(Dialogs.Choice("Tab: memory card", R.drawable.ic_sd) { openVolume(usb = false) })
         choices.add(Dialogs.Choice("Tab: USB drive", R.drawable.ic_usb) { openVolume(usb = true) })
         choices.add(Dialogs.Choice("Tab: network share", R.drawable.ic_server) { servers() })
+        choices.add(Dialogs.Choice("Tab: other storage", R.drawable.ic_storage) { safPlaces() })
         choices.add(Dialogs.Choice("Tab: whole device", R.drawable.ic_root) { openTab(TabKind.ROOT, "Device", "/") })
         Dialogs.choose(this, "Add", choices)
     }
@@ -770,6 +795,74 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     private fun newServer() = editServer(null)
+
+    // --- SAF storage providers -------------------------------------------------------
+
+    private fun safPlaces() {
+        val saved = Store.safPlaces()
+        if (saved.isEmpty()) {
+            pickSafTree.launch(null)
+            return
+        }
+        val choices = saved.map { place ->
+            Dialogs.Choice(place.name, R.drawable.ic_storage) {
+                Dialogs.builder(this).setTitle(place.name)
+                    .setPositiveButton("Open") { _, _ -> openTab(TabKind.SAF, place.name, place.path) }
+                    .setNeutralButton("Re-grant") { _, _ -> pickSafTree.launch(Uri.parse(place.uri)) }
+                    .setNegativeButton("Forget") { _, _ ->
+                        Dialogs.confirm(this, "Forget folder", "Forget ${place.name}?") {
+                            try {
+                                contentResolver.releasePersistableUriPermission(
+                                    Uri.parse(place.uri),
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                                )
+                            } catch (_: SecurityException) {
+                            }
+                            Store.saveSafPlaces(Store.safPlaces().filter { it.id != place.id })
+                            SafFs.forget(place.id)
+                            buildDrawer()
+                        }
+                    }
+                    .show()
+            }
+        } + Dialogs.Choice("Add a folder", R.drawable.ic_add) { pickSafTree.launch(null) }
+        Dialogs.choose(this, "Other storage", choices)
+    }
+
+    private fun addSafTree(uri: Uri) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try {
+            contentResolver.takePersistableUriPermission(uri, flags)
+        } catch (_: SecurityException) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                toast("Could not keep access to this folder", true)
+                return
+            }
+        }
+        val existing = Store.safPlaces().firstOrNull { it.uri == uri.toString() }
+        val name = safTreeName(uri)
+        val saved = existing?.copy(name = name) ?: SafPlace(Server.newId(), name, uri.toString())
+        Store.saveSafPlaces(Store.safPlaces().filter { it.id != saved.id } + saved)
+        SafFs.forget(saved.id)
+        buildDrawer()
+        openTab(TabKind.SAF, saved.name, saved.path)
+    }
+
+    private fun safTreeName(uri: Uri): String {
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        try {
+            contentResolver.query(docUri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) {
+                    val value = c.getString(0)?.trim()
+                    if (!value.isNullOrEmpty()) return value
+                }
+            }
+        } catch (_: RuntimeException) {
+        }
+        return uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.ifEmpty { null } ?: "Folder"
+    }
 
     private fun editServer(server: Server?) {
         val (v1, host) = Dialogs.field(this, "Server (name or IP address)", server?.host.orEmpty())
@@ -1048,6 +1141,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         val fixed = when {
             tab.kind == TabKind.SEARCH -> if (tab.entries.size == 1) "1 match" else "${tab.entries.size} matches"
             Paths.isSmb(path) -> "Network share"
+            Paths.isSaf(path) -> "Other storage"
             Paths.isArchive(path) -> "Archive, read-only"
             else -> null
         }

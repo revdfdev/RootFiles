@@ -180,7 +180,8 @@ object Transfer {
 
     private fun sameDevice(a: String, b: String) =
         (Paths.isLocal(a) && Paths.isLocal(b)) ||
-            (Paths.isSmb(a) && Paths.isSmb(b) && a.removePrefix(Paths.SMB).split('/').take(2) == b.removePrefix(Paths.SMB).split('/').take(2))
+            (Paths.isSmb(a) && Paths.isSmb(b) && a.removePrefix(Paths.SMB).split('/').take(2) == b.removePrefix(Paths.SMB).split('/').take(2)) ||
+            (Paths.isSaf(a) && Paths.isSaf(b) && Paths.splitSaf(a).first == Paths.splitSaf(b).first)
 
     /**
      * Writes into a temporary file first, so a failed or cancelled copy never damages a file

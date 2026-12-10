@@ -559,4 +559,94 @@ class LogicTest {
         // each one says where Root Files is turned on
         RootManager.entries.forEach { assertTrue(it.steps.startsWith("Open ${it.label}") && "Superuser" in it.steps) }
     }
+
+    // --- resource bounds & cleanup -----------------------------------------------------------
+
+    @Test fun evictsOldestArchiveEntriesAndZerosEvictedPasswords() {
+        val secret1 = "first".toCharArray()
+        val secret2 = "second".toCharArray()
+        val secret3 = "third".toCharArray()
+        val map = ArchiveFs.lruMap<String, CharArray>(2) { it.fill('\u0000') }
+        map["a"] = secret1
+        map["b"] = secret2
+        map["c"] = secret3
+        assertFalse("a" in map)
+        assertTrue(secret1.all { it == '\u0000' })
+        assertTrue("b" in map && "c" in map)
+    }
+
+    @Test fun prunesOldUnpackedArchiveDirectoriesWhileKeepingCurrent() {
+        val root = Files.createTempDirectory("rf-unpacked-test").toFile()
+        try {
+            val d1 = File(root, "1").apply { mkdirs(); setLastModified(1_000L) }
+            val d2 = File(root, "2").apply { mkdirs(); setLastModified(2_000L) }
+            val d3 = File(root, "3").apply { mkdirs(); setLastModified(3_000L) }
+            val keep = File(root, "keep").apply { mkdirs(); setLastModified(500L) }
+            ArchiveFs.pruneOldDirs(root, keep, maxDirs = 2)
+            assertTrue(keep.exists())
+            assertTrue(d3.exists())
+            assertFalse(d1.exists())
+            assertFalse(d2.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun destroysRootStreamProcessEvenOnCloseOrExitFailure() {
+        fun fakeProcess(exitCode: Int, destroyed: MutableList<Boolean>) = object : Process() {
+            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun getInputStream() = ByteArray(0).inputStream()
+            override fun getErrorStream() = "boom".byteInputStream()
+            override fun waitFor() = exitCode
+            override fun exitValue() = exitCode
+            override fun destroy() { destroyed += true }
+        }
+        val d1 = mutableListOf<Boolean>()
+        val err1 = runCatching {
+            RootFs.finishStreamWrite(fakeProcess(1, d1), "/x") {}
+        }.exceptionOrNull()
+        assertTrue(err1 is IOException)
+        assertEquals(listOf(true), d1)
+
+        val d2 = mutableListOf<Boolean>()
+        val err2 = runCatching {
+            RootFs.finishStreamWrite(fakeProcess(0, d2), "/x") { throw IOException("write failed") }
+        }.exceptionOrNull()
+        assertTrue(err2 is IOException)
+        assertEquals(listOf(true), d2)
+    }
+
+    @Test fun closesAllSmbSharesEvenWhenOneThrows() {
+        val closed = mutableListOf<String>()
+        val shares = linkedMapOf(
+            "a" to java.io.Closeable { closed += "a"; throw IOException("reset") },
+            "b" to java.io.Closeable { closed += "b" },
+        )
+        SmbFs.closeShares(shares) { it.close() }
+        assertEquals(listOf("a", "b"), closed)
+        assertTrue(shares.isEmpty())
+    }
+
+    // --- SAF paths ---------------------------------------------------------------------------
+
+    @Test fun parsesAndNavigatesSafPaths() {
+        val root = Paths.safRoot("abc123")
+        assertEquals("saf://abc123", root)
+        assertTrue(Paths.isSaf(root))
+        assertFalse(Paths.isLocal(root))
+        assertEquals("abc123" to "", Paths.splitSaf(root))
+        assertNull(Paths.parent(root))
+
+        val sub = Paths.child(root, "Docs")
+        val file = Paths.child(sub, "notes.txt")
+        assertEquals("saf://abc123/Docs", sub)
+        assertEquals("saf://abc123/Docs/notes.txt", file)
+        assertEquals("abc123" to "Docs/notes.txt", Paths.splitSaf(file))
+        assertEquals("notes.txt", Paths.name(file))
+        assertEquals(sub, Paths.parent(file))
+        assertEquals(root, Paths.parent(sub))
+        assertTrue(Paths.isWithin(file, root))
+        assertTrue(Paths.isWithin(file, sub))
+        assertFalse(Paths.isWithin(root, sub))
+    }
 }
