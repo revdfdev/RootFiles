@@ -101,6 +101,8 @@ object SafFs : FileSystem {
         throw IOException("Permission to access ${place.name} was lost. Open it again from Other storage to grant access.", e)
     } catch (e: IllegalArgumentException) {
         throw IOException(e.message ?: "Could not access ${place.name}", e)
+    } catch (e: UnsupportedOperationException) {
+        throw IOException("This storage provider does not support that operation", e)
     }
 
     override fun list(dir: String): List<FileEntry> {
@@ -139,17 +141,25 @@ object SafFs : FileSystem {
         return guard(place) {
             val tree = treeUri(place)
             val docId = findDocId(place, rel) ?: return@guard null
-            resolver.query(docUri(tree, docId), PROJECTION, null, null, null)?.use { c ->
-                if (!c.moveToFirst()) return@use null
-                val nameIdx = c.getColumnIndex(Document.COLUMN_DISPLAY_NAME)
-                val mimeIdx = c.getColumnIndex(Document.COLUMN_MIME_TYPE)
-                val sizeIdx = c.getColumnIndex(Document.COLUMN_SIZE)
-                val modIdx = c.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
-                val name = if (nameIdx >= 0) c.getString(nameIdx) ?: Paths.name(path) else Paths.name(path)
-                val isDir = mimeIdx >= 0 && c.getString(mimeIdx) == Document.MIME_TYPE_DIR
-                val size = if (!isDir && sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx) else -1L
-                val modified = if (modIdx >= 0 && !c.isNull(modIdx)) c.getLong(modIdx) else 0L
-                FileEntry(name, path, isDir, size, modified)
+            try {
+                resolver.query(docUri(tree, docId), PROJECTION, null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) {
+                        evict(place.id, rel)
+                        return@use null
+                    }
+                    val nameIdx = c.getColumnIndex(Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = c.getColumnIndex(Document.COLUMN_MIME_TYPE)
+                    val sizeIdx = c.getColumnIndex(Document.COLUMN_SIZE)
+                    val modIdx = c.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
+                    val name = if (nameIdx >= 0) c.getString(nameIdx) ?: Paths.name(path) else Paths.name(path)
+                    val isDir = mimeIdx >= 0 && c.getString(mimeIdx) == Document.MIME_TYPE_DIR
+                    val size = if (!isDir && sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx) else -1L
+                    val modified = if (modIdx >= 0 && !c.isNull(modIdx)) c.getLong(modIdx) else 0L
+                    FileEntry(name, path, isDir, size, modified)
+                }
+            } catch (_: FileNotFoundException) {
+                evict(place.id, rel)
+                null
             }
         }
     }
