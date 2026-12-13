@@ -1082,10 +1082,12 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     private fun pick(entry: FileEntry) {
-        if (!Opener.rootOnly(entry.path)) return handOver(entry)
-        Dialogs.confirm(
-            this, "Give a root-only file", "Give ${callerName()} a copy of ${entry.name}? Only root can read this file.", "Give",
-        ) { handOver(entry) }
+        busy("One moment…", { Opener.rootOnly(entry.path) }) { rootOnly ->
+            if (!rootOnly) return@busy handOver(entry)
+            Dialogs.confirm(
+                this, "Give a protected file", "Give ${callerName()} a copy of ${entry.name}? Other apps can't read this file.", "Give",
+            ) { handOver(entry) }
+        }
     }
 
     /** The app that asked for a file, by its name when the system knows it. */
