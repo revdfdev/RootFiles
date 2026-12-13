@@ -147,7 +147,7 @@ object Opener {
             context.obbDirs.filterNotNull()
 
     /** Rooted views of shared storage (/data/media/0, /mnt/user/0/emulated/0, …) are bind mounts, not links. */
-    private val rawStorage = Regex("""/(?:data/media|mnt/(?:user|pass_through)/\d+/emulated|mnt/runtime/\w+/emulated)/(\d+)(/.*)?""")
+    private val rawStorage = Regex("""/(?:data/media|mnt/[^/]+/[^/]+/emulated)/(\d+)(/.*)?""")
 
     /** The /storage/emulated form of a raw shared-storage path; other paths come back unchanged. */
     fun storageForm(path: String): String =

@@ -735,4 +735,10 @@ class LogicTest {
         val shared = File(Files.createTempDirectory("rf").toFile(), "a.txt").apply { writeText("x") }
         assertFalse(Opener.needsConsent(shared.path, listOf(bad, own)))
     }
+
+    @Test fun everyRootedStorageMountMapsToStorageForm() {
+        assertEquals("/storage/emulated/0/x", Opener.storageForm("/mnt/installer/0/emulated/0/x"))
+        assertEquals("/storage/emulated/0/x", Opener.storageForm("/mnt/androidwritable/0/emulated/0/x"))
+        assertEquals("/mnt/media_rw/ABCD-1234/x", Opener.storageForm("/mnt/media_rw/ABCD-1234/x"))
+    }
 }
