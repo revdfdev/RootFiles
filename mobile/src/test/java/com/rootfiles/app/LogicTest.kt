@@ -749,4 +749,11 @@ class LogicTest {
         assertFalse(Opener.isOwnPath("/storage/emulated/0/Android/data/app.pkg.other/x", own))
         assertFalse(Opener.isOwnPath("/data/data/APP.PKG/x", listOf(File("/data/data/app.pkg"))))
     }
+
+    @Test fun aPickedFileAsksWhenItCantBeOpenedOrIsOwnData() {
+        val own = listOf(File("/data/data/app.pkg"))
+        assertTrue(Opener.pickNeedsConsent(null, own))
+        assertTrue(Opener.pickNeedsConsent("/data/data/app.pkg/shared_prefs/store.xml", own))
+        assertFalse(Opener.pickNeedsConsent("/storage/emulated/0/Download/a.txt", own))
+    }
 }

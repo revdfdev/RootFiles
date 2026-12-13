@@ -1082,11 +1082,11 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     private fun pick(entry: FileEntry) {
-        busy("One moment…", { Opener.needsConsent(entry.path, Opener.ownDirs(this)) }) { ask ->
-            if (!ask) return@busy handOver(entry)
+        busy("One moment…", { Opener.pick(this, entry) }) { picked ->
+            if (!picked.ask) return@busy handOver(picked.file)
             Dialogs.confirm(
                 this, "Give a protected file", "Give ${callerName()} a copy of ${entry.name}? Other apps can't read this file.", "Give",
-            ) { handOver(entry) }
+            ) { handOver(picked.file) }
         }
     }
 
@@ -1100,11 +1100,9 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
     }
 
-    private fun handOver(entry: FileEntry) {
-        busy("One moment…", { Opener.contentUri(this, entry) }) { uri ->
-            setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            finish()
-        }
+    private fun handOver(copy: File) {
+        setResult(RESULT_OK, Intent().setData(Opener.uriFor(this, copy)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        finish()
     }
 
     // --- Buttons and paste -----------------------------------------------------------
