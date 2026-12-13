@@ -1081,8 +1081,20 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         updateChrome()
     }
 
+    /** True while a picked file is being copied, so a second tap doesn't start another. */
+    private var preparingPick = false
+
     private fun pick(entry: FileEntry) {
-        busy("One moment…", { Opener.pick(this, entry) }) { picked ->
+        if (preparingPick) return
+        preparingPick = true
+        val work = {
+            try {
+                Opener.pick(this, entry)
+            } finally {
+                runOnUiThread { preparingPick = false }
+            }
+        }
+        busy("One moment…", work) { picked ->
             if (!picked.ask) return@busy handOver(picked.file)
             Dialogs.confirm(
                 this, "Give a protected file", "Give ${callerName()} a copy of ${entry.name}? Other apps can't read this file.", "Give",
