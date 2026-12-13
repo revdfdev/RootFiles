@@ -122,6 +122,13 @@ object Opener {
         Dialogs.choose(activity, "Open using", choices)
     }
 
+    /** True when only root or Shizuku can read the file, or the archive it sits in. */
+    fun rootOnly(path: String): Boolean = when {
+        Paths.isArchive(path) -> rootOnly(Paths.splitArchive(path).first)
+        Paths.isLocal(path) -> !File(path).canRead()
+        else -> false
+    }
+
     /** A link other apps can read. Files only root or the network can reach are copied to the cache first. */
     @Throws(IOException::class)
     fun contentUri(context: Context, entry: FileEntry): Uri {

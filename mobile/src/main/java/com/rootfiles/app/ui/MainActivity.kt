@@ -1082,6 +1082,23 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     private fun pick(entry: FileEntry) {
+        if (!Opener.rootOnly(entry.path)) return handOver(entry)
+        Dialogs.confirm(
+            this, "Give a root-only file", "Give ${callerName()} a copy of ${entry.name}? Only root can read this file.", "Give",
+        ) { handOver(entry) }
+    }
+
+    /** The app that asked for a file, by its name when the system knows it. */
+    private fun callerName(): String {
+        val pkg = callingActivity?.packageName ?: return "an app that didn't identify itself"
+        return try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: PackageManager.NameNotFoundException) {
+            pkg
+        }
+    }
+
+    private fun handOver(entry: FileEntry) {
         busy("One moment…", { Opener.contentUri(this, entry) }) { uri ->
             setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             finish()

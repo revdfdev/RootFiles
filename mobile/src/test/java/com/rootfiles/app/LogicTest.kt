@@ -24,6 +24,7 @@ import com.rootfiles.app.shell.RootManager
 import com.rootfiles.app.shell.ShellResult
 import com.rootfiles.app.shell.ShellSession
 import com.rootfiles.app.shell.quote
+import com.rootfiles.app.ui.Opener
 import com.rootfiles.app.ui.PropertiesDialogs
 import com.rootfiles.app.ui.Search
 import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
@@ -648,5 +649,31 @@ class LogicTest {
         assertTrue(Paths.isWithin(file, root))
         assertTrue(Paths.isWithin(file, sub))
         assertFalse(Paths.isWithin(root, sub))
+    }
+
+    // --- Picker -------------------------------------------------------------------------------
+
+    @Test fun aFileTheAppCanReadIsNotRootOnly() {
+        val file = File(Files.createTempDirectory("rf").toFile(), "a.txt").apply { writeText("a") }
+        assertFalse(Opener.rootOnly(file.path))
+        assertFalse(Opener.rootOnly(Paths.child(Paths.archiveRoot(file.path), "inner.txt")))
+    }
+
+    @Test fun aFileOnlyRootCanReadIsRootOnly() {
+        val file = File(Files.createTempDirectory("rf").toFile(), "secret.zip").apply { writeText("a") }
+        file.setReadable(false, false)
+        assumeTrue("running as root, every file is readable", !file.canRead())
+        assertTrue(Opener.rootOnly(file.path))
+        assertTrue(Opener.rootOnly(Paths.child(Paths.archiveRoot(file.path), "inner.txt")))
+    }
+
+    @Test fun aMissingLocalFileIsRootOnly() {
+        assertTrue(Opener.rootOnly("/data/data/some.app/missing"))
+    }
+
+    @Test fun networkAndSafFilesAreNotRootOnly() {
+        assertFalse(Opener.rootOnly("smb://host/share/a.txt"))
+        assertFalse(Opener.rootOnly(Paths.child(Paths.safRoot("abc"), "a.txt")))
+        assertFalse(Opener.rootOnly(Paths.child(Paths.archiveRoot("smb://host/share/a.zip"), "b.txt")))
     }
 }
