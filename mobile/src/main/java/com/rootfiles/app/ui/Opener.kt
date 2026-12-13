@@ -136,6 +136,10 @@ object Opener {
         else -> false
     }
 
+    /** True when a link to the file itself would be unreadable to others or expose Root Files' own data. */
+    fun needsCopy(path: String, ownData: File): Boolean =
+        !Paths.isLocal(path) || !File(path).canRead() || isInside(File(path), ownData)
+
     /** Follows links, so /data/data/<pkg> and /data/user/0/<pkg> both count. Unresolvable counts as inside. */
     private fun isInside(file: File, dir: File): Boolean = try {
         Paths.isWithin(file.canonicalPath, dir.canonicalPath)
@@ -143,11 +147,11 @@ object Opener {
         true
     }
 
-    /** A link other apps can read. Files only root or the network can reach are copied to the cache first. */
+    /** A link other apps can read. Files only root or the network can reach, and Root Files' own data, are copied to the cache first. */
     @Throws(IOException::class)
     fun contentUri(context: Context, entry: FileEntry): Uri {
         var file = File(entry.path)
-        if (!Paths.isLocal(entry.path) || !file.canRead()) {
+        if (needsCopy(entry.path, context.dataDir)) {
             val folder = File(context.cacheDir, "open/${(entry.path + entry.modified + entry.size).hashCode()}")
             folder.mkdirs()
             file = File(folder, entry.name)

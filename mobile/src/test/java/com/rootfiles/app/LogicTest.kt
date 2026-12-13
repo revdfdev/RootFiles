@@ -700,4 +700,14 @@ class LogicTest {
         assumeTrue("running as root, every file is readable", !file.canRead())
         assertTrue(Opener.needsConsent(file.path, own))
     }
+
+    @Test fun ownDataAndUnreachableFilesAreCopiedBeforeSharing() {
+        val own = Files.createTempDirectory("rf").toFile()
+        val mine = File(own, "shared_prefs/store.xml").apply { parentFile!!.mkdirs(); writeText("x") }
+        val shared = File(Files.createTempDirectory("rf").toFile(), "a.txt").apply { writeText("x") }
+        assertTrue(Opener.needsCopy(mine.path, own))
+        assertTrue(Opener.needsCopy("smb://host/share/a.txt", own))
+        assertTrue(Opener.needsCopy(File(shared.parentFile, "missing").path, own))
+        assertFalse(Opener.needsCopy(shared.path, own))
+    }
 }
