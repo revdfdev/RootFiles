@@ -130,15 +130,23 @@ object Opener {
     }
 
     /** True when picking the file for another app should ask first: root-only, or inside Root Files' own data. */
-    fun needsConsent(path: String, ownData: File): Boolean = when {
-        Paths.isArchive(path) -> needsConsent(Paths.splitArchive(path).first, ownData)
-        Paths.isLocal(path) -> rootOnly(path) || isInside(File(path), ownData)
+    fun needsConsent(path: String, ownDirs: List<File>): Boolean = when {
+        Paths.isArchive(path) -> needsConsent(Paths.splitArchive(path).first, ownDirs)
+        Paths.isLocal(path) -> rootOnly(path) || isOwn(File(path), ownDirs)
         else -> false
     }
 
     /** True when a link to the file itself would be unreadable to others or expose Root Files' own data. */
-    fun needsCopy(path: String, ownData: File): Boolean =
-        !Paths.isLocal(path) || !File(path).canRead() || isInside(File(path), ownData)
+    fun needsCopy(path: String, ownDirs: List<File>): Boolean =
+        !Paths.isLocal(path) || !File(path).canRead() || isOwn(File(path), ownDirs)
+
+    /** Root Files' private folders: app data, device-protected data, and its Android/data and Android/obb folders. */
+    fun ownDirs(context: Context): List<File> =
+        listOf(context.dataDir, context.createDeviceProtectedStorageContext().dataDir) +
+            context.getExternalFilesDirs(null).filterNotNull().mapNotNull { it.parentFile } +
+            context.obbDirs.filterNotNull()
+
+    private fun isOwn(file: File, ownDirs: List<File>) = ownDirs.any { isInside(file, it) }
 
     /** Follows links, so /data/data/<pkg> and /data/user/0/<pkg> both count. Unresolvable counts as inside. */
     private fun isInside(file: File, dir: File): Boolean = try {
@@ -151,7 +159,7 @@ object Opener {
     @Throws(IOException::class)
     fun contentUri(context: Context, entry: FileEntry): Uri {
         var file = File(entry.path)
-        if (needsCopy(entry.path, context.dataDir)) {
+        if (needsCopy(entry.path, ownDirs(context))) {
             val folder = File(context.cacheDir, "open/${(entry.path + entry.modified + entry.size).hashCode()}")
             folder.mkdirs()
             file = File(folder, entry.name)

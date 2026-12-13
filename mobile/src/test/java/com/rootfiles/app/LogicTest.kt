@@ -684,30 +684,39 @@ class LogicTest {
         val link = File(top, "user0").also { Files.createSymbolicLink(it.toPath(), File(top, "data").toPath()) }
         val sibling = File(top, "data/app.pkg.other/a.txt").apply { parentFile!!.mkdirs(); writeText("x") }
 
-        assertTrue(Opener.needsConsent(prefs.path, own))
-        assertTrue(Opener.needsConsent(own.path, own))
-        assertTrue(Opener.needsConsent(File(link, "app.pkg/shared_prefs/store.xml").path, own))
-        assertTrue(Opener.needsConsent(Paths.child(Paths.archiveRoot(File(own, "a.zip").path), "b.txt"), own))
-        assertFalse(Opener.needsConsent(sibling.path, own))
-        assertFalse(Opener.needsConsent("smb://host/share/a.txt", own))
+        assertTrue(Opener.needsConsent(prefs.path, listOf(own)))
+        assertTrue(Opener.needsConsent(own.path, listOf(own)))
+        assertTrue(Opener.needsConsent(File(link, "app.pkg/shared_prefs/store.xml").path, listOf(own)))
+        assertTrue(Opener.needsConsent(Paths.child(Paths.archiveRoot(File(own, "a.zip").path), "b.txt"), listOf(own)))
+        assertFalse(Opener.needsConsent(sibling.path, listOf(own)))
+        assertFalse(Opener.needsConsent("smb://host/share/a.txt", listOf(own)))
     }
 
     @Test fun rootOnlyFilesNeedConsent() {
         val own = Files.createTempDirectory("rf").toFile()
         val file = File(Files.createTempDirectory("rf").toFile(), "secret.txt").apply { writeText("a") }
-        assertFalse(Opener.needsConsent(file.path, own))
+        assertFalse(Opener.needsConsent(file.path, listOf(own)))
         file.setReadable(false, false)
         assumeTrue("running as root, every file is readable", !file.canRead())
-        assertTrue(Opener.needsConsent(file.path, own))
+        assertTrue(Opener.needsConsent(file.path, listOf(own)))
     }
 
     @Test fun ownDataAndUnreachableFilesAreCopiedBeforeSharing() {
         val own = Files.createTempDirectory("rf").toFile()
         val mine = File(own, "shared_prefs/store.xml").apply { parentFile!!.mkdirs(); writeText("x") }
         val shared = File(Files.createTempDirectory("rf").toFile(), "a.txt").apply { writeText("x") }
-        assertTrue(Opener.needsCopy(mine.path, own))
-        assertTrue(Opener.needsCopy("smb://host/share/a.txt", own))
-        assertTrue(Opener.needsCopy(File(shared.parentFile, "missing").path, own))
-        assertFalse(Opener.needsCopy(shared.path, own))
+        assertTrue(Opener.needsCopy(mine.path, listOf(own)))
+        assertTrue(Opener.needsCopy("smb://host/share/a.txt", listOf(own)))
+        assertTrue(Opener.needsCopy(File(shared.parentFile, "missing").path, listOf(own)))
+        assertFalse(Opener.needsCopy(shared.path, listOf(own)))
+    }
+
+    @Test fun everyOwnFolderCountsAsOwnData() {
+        val internal = Files.createTempDirectory("rf").toFile()
+        val external = Files.createTempDirectory("rf").toFile()
+        val file = File(external, "files/a.txt").apply { parentFile!!.mkdirs(); writeText("x") }
+        assertFalse(Opener.needsConsent(file.path, listOf(internal)))
+        assertTrue(Opener.needsConsent(file.path, listOf(internal, external)))
+        assertTrue(Opener.needsCopy(file.path, listOf(internal, external)))
     }
 }
