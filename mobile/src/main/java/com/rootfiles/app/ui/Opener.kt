@@ -220,8 +220,8 @@ object Opener {
 
     /** A link other apps can read. Files only root or the network can reach, and Root Files' own data, are copied to the cache first. */
     @Throws(IOException::class)
-    fun contentUri(context: Context, entry: FileEntry): Uri {
-        val file = if (needsCopy(entry.path, ownDirs(context))) {
+    fun contentUri(context: Context, entry: FileEntry, ownDirs: List<File> = ownDirs(context)): Uri {
+        val file = if (needsCopy(entry.path, ownDirs)) {
             cacheCopy(context, entry, Fs.of(entry.path).read(entry.path))
         } else {
             File(entry.path)
@@ -257,7 +257,11 @@ object Opener {
     fun send(activity: MainActivity, entries: List<FileEntry>) {
         val files = entries.filter { !it.isDir }
         if (files.isEmpty()) return
-        activity.busy("One moment…", { ArrayList(files.map { contentUri(activity, it) }) }) { uris ->
+        val work = {
+            val own = ownDirs(activity)
+            ArrayList(files.map { contentUri(activity, it, own) })
+        }
+        activity.busy("One moment…", work) { uris ->
             val intent = if (uris.size == 1) {
                 Intent(Intent.ACTION_SEND).setType(mime(files[0]) ?: "*/*").putExtra(Intent.EXTRA_STREAM, uris[0])
             } else {
