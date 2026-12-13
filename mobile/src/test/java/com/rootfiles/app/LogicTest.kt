@@ -719,4 +719,20 @@ class LogicTest {
         assertTrue(Opener.needsConsent(file.path, listOf(internal, external)))
         assertTrue(Opener.needsCopy(file.path, listOf(internal, external)))
     }
+
+    @Test fun rawStoragePathsMapToTheirStorageForm() {
+        assertEquals("/storage/emulated/0/Android/data/p/a", Opener.storageForm("/data/media/0/Android/data/p/a"))
+        assertEquals("/storage/emulated/10/x", Opener.storageForm("/mnt/user/10/emulated/10/x"))
+        assertEquals("/storage/emulated/0", Opener.storageForm("/mnt/pass_through/0/emulated/0"))
+        assertEquals("/storage/emulated/0/x", Opener.storageForm("/mnt/runtime/write/emulated/0/x"))
+        assertEquals("/data/media/obb/x", Opener.storageForm("/data/media/obb/x"))
+        assertEquals("/data/data/p", Opener.storageForm("/data/data/p"))
+    }
+
+    @Test fun anOwnFolderThatCantBeResolvedIsSkipped() {
+        val own = Files.createTempDirectory("rf").toFile()
+        val bad = File("/bad\u0000name")
+        val shared = File(Files.createTempDirectory("rf").toFile(), "a.txt").apply { writeText("x") }
+        assertFalse(Opener.needsConsent(shared.path, listOf(bad, own)))
+    }
 }

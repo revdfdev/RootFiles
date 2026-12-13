@@ -146,13 +146,27 @@ object Opener {
             context.getExternalFilesDirs(null).filterNotNull().mapNotNull { it.parentFile } +
             context.obbDirs.filterNotNull()
 
-    private fun isOwn(file: File, ownDirs: List<File>) = ownDirs.any { isInside(file, it) }
+    /** Rooted views of shared storage (/data/media/0, /mnt/user/0/emulated/0, …) are bind mounts, not links. */
+    private val rawStorage = Regex("""/(?:data/media|mnt/(?:user|pass_through)/\d+/emulated|mnt/runtime/\w+/emulated)/(\d+)(/.*)?""")
 
-    /** Follows links, so /data/data/<pkg> and /data/user/0/<pkg> both count. Unresolvable counts as inside. */
-    private fun isInside(file: File, dir: File): Boolean = try {
-        Paths.isWithin(file.canonicalPath, dir.canonicalPath)
-    } catch (_: IOException) {
-        true
+    /** The /storage/emulated form of a raw shared-storage path; other paths come back unchanged. */
+    fun storageForm(path: String): String =
+        rawStorage.matchEntire(path)?.let { "/storage/emulated/${it.groupValues[1]}${it.groupValues[2]}" } ?: path
+
+    /** Follows links and storage bind mounts. A file that can't be resolved counts as own; an own folder that can't is skipped. */
+    private fun isOwn(file: File, ownDirs: List<File>): Boolean {
+        val path = try {
+            storageForm(file.canonicalPath)
+        } catch (_: IOException) {
+            return true
+        }
+        return ownDirs.any { dir ->
+            try {
+                Paths.isWithin(path, storageForm(dir.canonicalPath))
+            } catch (_: IOException) {
+                false
+            }
+        }
     }
 
     /** A link other apps can read. Files only root or the network can reach, and Root Files' own data, are copied to the cache first. */
