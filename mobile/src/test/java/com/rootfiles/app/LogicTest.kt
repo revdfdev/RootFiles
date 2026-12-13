@@ -741,4 +741,12 @@ class LogicTest {
         assertEquals("/storage/emulated/0/x", Opener.storageForm("/mnt/androidwritable/0/emulated/0/x"))
         assertEquals("/mnt/media_rw/ABCD-1234/x", Opener.storageForm("/mnt/media_rw/ABCD-1234/x"))
     }
+
+    @Test fun sharedStorageMatchesOwnFoldersInAnyLetterCase() {
+        val own = listOf(File("/storage/emulated/0/Android/data/app.pkg"))
+        assertTrue(Opener.isOwnPath("/storage/emulated/0/android/DATA/app.pkg/files/x", own))
+        assertTrue(Opener.isOwnPath("/data/media/0/ANDROID/data/app.pkg/x", own))
+        assertFalse(Opener.isOwnPath("/storage/emulated/0/Android/data/app.pkg.other/x", own))
+        assertFalse(Opener.isOwnPath("/data/data/APP.PKG/x", listOf(File("/data/data/app.pkg"))))
+    }
 }

@@ -153,20 +153,31 @@ object Opener {
     fun storageForm(path: String): String =
         rawStorage.matchEntire(path)?.let { "/storage/emulated/${it.groupValues[1]}${it.groupValues[2]}" } ?: path
 
-    /** Follows links and storage bind mounts. A file that can't be resolved counts as own; an own folder that can't is skipped. */
+    /** True when the resolved [path] is inside one of [ownDirs]. Shared storage ignores letter case, so its paths do too. */
+    fun isOwnPath(path: String, ownDirs: List<File>): Boolean {
+        val file = storageForm(path)
+        return ownDirs.any { dir ->
+            val own = try {
+                storageForm(dir.canonicalPath)
+            } catch (_: IOException) {
+                return@any false
+            }
+            if (file.startsWith("/storage/") && own.startsWith("/storage/")) {
+                Paths.isWithin(file.lowercase(), own.lowercase())
+            } else {
+                Paths.isWithin(file, own)
+            }
+        }
+    }
+
+    /** Follows links; a file that can't be resolved counts as own. */
     private fun isOwn(file: File, ownDirs: List<File>): Boolean {
         val path = try {
-            storageForm(file.canonicalPath)
+            file.canonicalPath
         } catch (_: IOException) {
             return true
         }
-        return ownDirs.any { dir ->
-            try {
-                Paths.isWithin(path, storageForm(dir.canonicalPath))
-            } catch (_: IOException) {
-                false
-            }
-        }
+        return isOwnPath(path, ownDirs)
     }
 
     /** A link other apps can read. Files only root or the network can reach, and Root Files' own data, are copied to the cache first. */
