@@ -1082,8 +1082,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     private fun pick(entry: FileEntry) {
-        busy("One moment…", { Opener.rootOnly(entry.path) }) { rootOnly ->
-            if (!rootOnly) return@busy handOver(entry)
+        busy("One moment…", { Opener.needsConsent(entry.path, dataDir) }) { ask ->
+            if (!ask) return@busy handOver(entry)
             Dialogs.confirm(
                 this, "Give a protected file", "Give ${callerName()} a copy of ${entry.name}? Other apps can't read this file.", "Give",
             ) { handOver(entry) }

@@ -676,4 +676,28 @@ class LogicTest {
         assertFalse(Opener.rootOnly(Paths.child(Paths.safRoot("abc"), "a.txt")))
         assertFalse(Opener.rootOnly(Paths.child(Paths.archiveRoot("smb://host/share/a.zip"), "b.txt")))
     }
+
+    @Test fun filesInTheAppsOwnDataNeedConsent() {
+        val top = Files.createTempDirectory("rf").toFile()
+        val own = File(top, "data/app.pkg").apply { mkdirs() }
+        val prefs = File(own, "shared_prefs/store.xml").apply { parentFile!!.mkdirs(); writeText("x") }
+        val link = File(top, "user0").also { Files.createSymbolicLink(it.toPath(), File(top, "data").toPath()) }
+        val sibling = File(top, "data/app.pkg.other/a.txt").apply { parentFile!!.mkdirs(); writeText("x") }
+
+        assertTrue(Opener.needsConsent(prefs.path, own))
+        assertTrue(Opener.needsConsent(own.path, own))
+        assertTrue(Opener.needsConsent(File(link, "app.pkg/shared_prefs/store.xml").path, own))
+        assertTrue(Opener.needsConsent(Paths.child(Paths.archiveRoot(File(own, "a.zip").path), "b.txt"), own))
+        assertFalse(Opener.needsConsent(sibling.path, own))
+        assertFalse(Opener.needsConsent("smb://host/share/a.txt", own))
+    }
+
+    @Test fun rootOnlyFilesNeedConsent() {
+        val own = Files.createTempDirectory("rf").toFile()
+        val file = File(Files.createTempDirectory("rf").toFile(), "secret.txt").apply { writeText("a") }
+        assertFalse(Opener.needsConsent(file.path, own))
+        file.setReadable(false, false)
+        assumeTrue("running as root, every file is readable", !file.canRead())
+        assertTrue(Opener.needsConsent(file.path, own))
+    }
 }

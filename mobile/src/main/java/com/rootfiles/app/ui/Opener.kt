@@ -129,6 +129,20 @@ object Opener {
         else -> false
     }
 
+    /** True when picking the file for another app should ask first: root-only, or inside Root Files' own data. */
+    fun needsConsent(path: String, ownData: File): Boolean = when {
+        Paths.isArchive(path) -> needsConsent(Paths.splitArchive(path).first, ownData)
+        Paths.isLocal(path) -> rootOnly(path) || isInside(File(path), ownData)
+        else -> false
+    }
+
+    /** Follows links, so /data/data/<pkg> and /data/user/0/<pkg> both count. Unresolvable counts as inside. */
+    private fun isInside(file: File, dir: File): Boolean = try {
+        Paths.isWithin(file.canonicalPath, dir.canonicalPath)
+    } catch (_: IOException) {
+        true
+    }
+
     /** A link other apps can read. Files only root or the network can reach are copied to the cache first. */
     @Throws(IOException::class)
     fun contentUri(context: Context, entry: FileEntry): Uri {
