@@ -1,0 +1,5 @@
+- Shizuku: Open Shizuku + Retry recovery, Android/data and obb thumbnails, and app names on package folders.
+- Create AES-256 ZIPs, 7z, tar.xz, tar.bz2, tar.zst, and .gz/.bz2/.xz with compression levels.
+- Read iso, cab, cpio, deb, rpm, lzh, arj, zst, lz4, zipx, split archives, and locked RAR5.
+- Test archives, pick ZIP filename encoding, and add, rename, or delete inside ZIPs.
+- Picker, symlink, and archive security hardening.

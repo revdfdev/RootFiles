@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.revdfdev.rootfiles"
         minSdk = 30
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2.0"
     }
 
     // Release builds come out unsigned: release.py signs them for GitHub, F-Droid signs its own
