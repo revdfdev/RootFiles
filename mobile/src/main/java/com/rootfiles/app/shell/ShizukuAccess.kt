@@ -34,6 +34,14 @@ object ShizukuAccess {
     val connected get() = service != null
     val asRoot get() = connected && uid == 0
 
+    fun launchIntent(context: Context) = context.packageManager.getLaunchIntentForPackage(MANAGER)
+
+    fun isShizukuPath(path: String): Boolean {
+        val lower = path.trimEnd('/').lowercase()
+        return lower.endsWith("/android/data") || lower.contains("/android/data/") ||
+            lower.endsWith("/android/obb") || lower.contains("/android/obb/")
+    }
+
     fun init(context: Context) {
         app = context.applicationContext
         Shizuku.addBinderReceivedListenerSticky {

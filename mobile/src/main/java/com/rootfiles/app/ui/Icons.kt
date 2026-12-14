@@ -15,8 +15,11 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.core.widget.ImageViewCompat
 import com.rootfiles.app.R
 import com.rootfiles.app.data.Prefs
+import com.rootfiles.app.fs.ArchiveFs
+import com.rootfiles.app.fs.DeviceFs
 import com.rootfiles.app.fs.FileEntry
 import com.rootfiles.app.fs.Paths
+import com.rootfiles.app.shell.Root
 import com.rootfiles.app.theme.themeColor
 import java.io.File
 import java.io.IOException
@@ -52,7 +55,7 @@ object Icons {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
     }
     private val loaders = Executors.newFixedThreadPool(2)
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     fun folderColour(context: Context): Int = when (Prefs.folderColour) {
         "grey" -> Color.parseColor("#9E9E9E")
@@ -97,26 +100,33 @@ object Icons {
         }
     }
 
+    private const val MAX_THUMB_SOURCE_BYTES = 64L * 1024 * 1024
+
+    internal fun withTempFile(dir: File, suffix: String, block: (File) -> Bitmap?): Bitmap? {
+        dir.mkdirs()
+        val temp = File.createTempFile("thumb", suffix, dir)
+        return try {
+            block(temp)
+        } finally {
+            temp.delete()
+        }
+    }
+
     private fun load(context: Context, path: String, type: FileType, size: Int): Bitmap? = try {
         val file = File(path)
-        when {
-            !file.canRead() -> null
-            type == FileType.APK -> context.packageManager.getPackageArchiveInfo(path, 0)?.applicationInfo?.let {
-                it.sourceDir = path
-                it.publicSourceDir = path
-                it.loadIcon(context.packageManager).toBitmap(size, size)
+        if (file.canRead()) {
+            decodeFile(context, file, type, size)
+        } else if (Root.granted && DeviceFs.usesShell(path)) {
+            val dot = path.lastIndexOf('.')
+            val suffix = if (dot > path.lastIndexOf('/')) path.substring(dot) else ".tmp"
+            withTempFile(File(context.cacheDir, "thumbs"), suffix) { temp ->
+                ArchiveFs.bounded(DeviceFs.read(path), MAX_THUMB_SOURCE_BYTES).use { input ->
+                    temp.outputStream().use { input.copyTo(it) }
+                }
+                decodeFile(context, temp, type, size)
             }
-            type == FileType.VIDEO ->
-                ThumbnailUtils.createVideoThumbnail(file, Size(size, size), null)
-            else -> {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(path, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= size && bounds.outHeight / (sample * 2) >= size) sample *= 2
-                if (bounds.outWidth <= 0) null
-                else BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
-                    ?.let { ThumbnailUtils.extractThumbnail(it, size, size) }
-            }
+        } else {
+            null
         }
     } catch (_: IOException) {
         null
@@ -125,5 +135,24 @@ object Icons {
         null
     } catch (_: OutOfMemoryError) {
         null
+    }
+
+    private fun decodeFile(context: Context, file: File, type: FileType, size: Int): Bitmap? = when {
+        type == FileType.APK -> context.packageManager.getPackageArchiveInfo(file.path, 0)?.applicationInfo?.let {
+            it.sourceDir = file.path
+            it.publicSourceDir = file.path
+            it.loadIcon(context.packageManager).toBitmap(size, size)
+        }
+        type == FileType.VIDEO ->
+            ThumbnailUtils.createVideoThumbnail(file, Size(size, size), null)
+        else -> {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= size && bounds.outHeight / (sample * 2) >= size) sample *= 2
+            if (bounds.outWidth <= 0) null
+            else BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?.let { ThumbnailUtils.extractThumbnail(it, size, size) }
+        }
     }
 }

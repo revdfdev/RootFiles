@@ -961,8 +961,21 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                     tab.entries = Paths.parent(path)?.let { listOf(FileEntry.parent(it)) } ?: emptyList()
                     tab.loadedPath = null
                     tab.selected.clear()
+                    val shizukuState = ShizukuAccess.state()
                     when {
                         error is PasswordRequired -> askPassword(tab, error.archive)
+                        Paths.isLocal(path) && !Root.granted && ShizukuAccess.isShizukuPath(path) &&
+                            shizukuState != ShizukuAccess.State.NOT_INSTALLED -> {
+                            tab.problem = LoadProblem.NEEDS_SHIZUKU
+                            tab.message = when (shizukuState) {
+                                ShizukuAccess.State.NOT_ALLOWED ->
+                                    "Root Files needs permission in Shizuku. Open Shizuku to allow it, then tap Retry."
+                                ShizukuAccess.State.TOO_OLD ->
+                                    "This Shizuku is too old. Open Shizuku to update it, then tap Retry."
+                                else ->
+                                    "Shizuku stopped or isn't running. Open Shizuku to start it, then tap Retry."
+                            }
+                        }
                         Paths.isLocal(path) && !Root.granted -> {
                             tab.problem = LoadProblem.NEEDS_ROOT
                             tab.message = "Android keeps this folder closed. Root access opens it, and for some folders " +
@@ -978,6 +991,13 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             )
             updateChrome()
         }
+    }
+
+    private fun retryShizuku(tab: Tab) {
+        if (ShizukuAccess.state() == ShizukuAccess.State.NOT_ALLOWED && !ShizukuAccess.request()) {
+            toast("Open Shizuku and allow Root Files there")
+        }
+        load(tab)
     }
 
     private fun isShared(path: String) = path.startsWith("/storage/") || path.startsWith("/sdcard")
@@ -1298,8 +1318,12 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 when (tab.problem) {
                     LoadProblem.NEEDS_ACCESS -> grantStorageAccess()
                     LoadProblem.NEEDS_ROOT -> startRoot()
+                    LoadProblem.NEEDS_SHIZUKU -> retryShizuku(tab)
                     else -> load(tab)
                 }
+            }
+            page.secondaryAction.setOnClickListener {
+                ShizukuAccess.launchIntent(this@MainActivity)?.let { startActivity(it) }
             }
         }
 
@@ -1337,6 +1361,9 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             page.message.text = if (empty) "No matches" else tab.message
             page.action.isVisible = !empty
             page.action.text = if (tab.problem == LoadProblem.NEEDS_ACCESS) "Allow access" else "Retry"
+            page.secondaryAction.isVisible = !empty && tab.problem == LoadProblem.NEEDS_SHIZUKU &&
+                ShizukuAccess.launchIntent(this@MainActivity) != null
+            page.secondaryAction.text = "Open Shizuku"
             // keeps the ".." row clear of the message
             page.notice.translationY = if (tab.entries.isEmpty()) 0f else dp(40).toFloat()
         }

@@ -1,5 +1,8 @@
 package com.rootfiles.app.ui
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +14,7 @@ import com.rootfiles.app.data.Prefs
 import com.rootfiles.app.data.ViewMode
 import com.rootfiles.app.fs.FileEntry
 import com.rootfiles.app.fs.Format
+import com.rootfiles.app.fs.Paths
 import com.rootfiles.app.theme.dp
 
 class FileAdapter(private val tab: Tab, private val events: Events) : RecyclerView.Adapter<FileAdapter.Holder>() {
@@ -68,7 +72,11 @@ class FileAdapter(private val tab: Tab, private val events: Events) : RecyclerVi
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val entry = tab.entries[position]
         holder.itemView.isActivated = entry.path in tab.selected && !entry.isParent
-        holder.name.text = entry.name
+        holder.name.text = if (entry.isDir && !entry.isParent && isPackageParent(Paths.parent(entry.path))) {
+            packageDisplayName(entry.name, appLabel(holder.itemView.context, entry.name))
+        } else {
+            entry.name
+        }
         Icons.bind(holder.icon, entry, holder.icon.layoutParams.width)
         val date = holder.date ?: return
         if (entry.isParent) {
@@ -92,5 +100,29 @@ class FileAdapter(private val tab: Tab, private val events: Events) : RecyclerVi
         view ?: return
         view.text = text
         view.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun appLabel(context: Context, packageName: String): String? {
+        labelCache.get(packageName)?.let { return it.ifEmpty { null } }
+        val label = try {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        } catch (_: PackageManager.NameNotFoundException) {
+            ""
+        }
+        labelCache.put(packageName, label)
+        return label.ifEmpty { null }
+    }
+
+    companion object {
+        private val labelCache = LruCache<String, String>(512)
+
+        internal fun isPackageParent(dir: String?): Boolean {
+            val lower = dir?.trimEnd('/')?.lowercase() ?: return false
+            return lower.endsWith("/android/data") || lower.endsWith("/android/obb")
+        }
+
+        internal fun packageDisplayName(packageName: String, appLabel: String?): String =
+            if (!appLabel.isNullOrBlank() && appLabel != packageName) "$packageName ($appLabel)" else packageName
     }
 }

@@ -823,4 +823,31 @@ class LogicTest {
             }.exceptionOrNull() is java.io.IOException,
         )
     }
+
+    @Test fun shizukuPathAndPackageLabelsAndThumbTempCleanup() {
+        assertTrue(com.rootfiles.app.shell.ShizukuAccess.isShizukuPath("/storage/emulated/0/Android/data"))
+        assertTrue(com.rootfiles.app.shell.ShizukuAccess.isShizukuPath("/storage/emulated/0/android/OBB/com.game"))
+        assertFalse(com.rootfiles.app.shell.ShizukuAccess.isShizukuPath("/storage/emulated/0/Download"))
+
+        assertTrue(com.rootfiles.app.ui.FileAdapter.isPackageParent("/storage/emulated/0/Android/data"))
+        assertTrue(com.rootfiles.app.ui.FileAdapter.isPackageParent("/sdcard/android/obb/"))
+        assertFalse(com.rootfiles.app.ui.FileAdapter.isPackageParent("/storage/emulated/0/Android/data/com.pkg"))
+
+        assertEquals("com.pkg (My App)", com.rootfiles.app.ui.FileAdapter.packageDisplayName("com.pkg", "My App"))
+        assertEquals("com.pkg", com.rootfiles.app.ui.FileAdapter.packageDisplayName("com.pkg", null))
+        assertEquals("com.pkg", com.rootfiles.app.ui.FileAdapter.packageDisplayName("com.pkg", "com.pkg"))
+
+        val dir = Files.createTempDirectory("thumbs").toFile()
+        var seenFile: File? = null
+        runCatching {
+            com.rootfiles.app.ui.Icons.withTempFile(dir, ".jpg") { f ->
+                seenFile = f
+                f.writeText("x")
+                throw java.io.IOException("decode failed")
+            }
+        }
+        assertTrue(seenFile != null)
+        assertFalse(seenFile!!.exists())
+        dir.deleteRecursively()
+    }
 }

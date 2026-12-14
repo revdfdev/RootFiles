@@ -23,7 +23,7 @@ class App : Application() {
         Operations.onBusy = { OpService.start(this) }
         // temporary copies from earlier sessions
         Thread {
-            listOf("archives", "unpacked", "open", "edit").forEach { File(cacheDir, it).deleteRecursively() }
+            listOf("archives", "unpacked", "open", "edit", "thumbs").forEach { File(cacheDir, it).deleteRecursively() }
         }.start()
     }
 

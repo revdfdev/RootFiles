@@ -9,7 +9,7 @@ import com.rootfiles.app.fs.FileEntry
 import com.rootfiles.app.fs.Paths
 import com.rootfiles.app.fs.SortOrder
 
-enum class LoadProblem { NONE, FAILED, NEEDS_ACCESS, NEEDS_ROOT }
+enum class LoadProblem { NONE, FAILED, NEEDS_ACCESS, NEEDS_ROOT, NEEDS_SHIZUKU }
 
 class Tab(
     val id: Long,
