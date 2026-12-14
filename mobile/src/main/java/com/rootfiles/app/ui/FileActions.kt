@@ -202,8 +202,8 @@ class FileActions(private val activity: MainActivity) {
                 background({
                     val fs = Fs.of(entry.path)
                     val target = Paths.child(parent, name)
-                    // a change of capitals only is allowed even though "it exists"
-                    if (!name.equals(entry.name, ignoreCase = true) && fs.stat(target) != null) {
+                    val sameName = if (Paths.isArchive(entry.path)) name == entry.name else name.equals(entry.name, ignoreCase = true)
+                    if (!sameName && fs.stat(target) != null) {
                         throw IOException("$name already exists")
                     }
                     fs.rename(entry.path, target)
@@ -318,10 +318,13 @@ class FileActions(private val activity: MainActivity) {
             .setPositiveButton("Compress") { _, _ ->
                 val kind = kinds[formatSpinner.selectedItemPosition]
                 val level = levels[levelSpinner.selectedItemPosition]
-                val pass = passEdit.text.toString().takeIf { kind == Transfer.Pack.ZIP && it.isNotEmpty() }?.toCharArray()
+                val pass = passEdit.text?.takeIf { kind == Transfer.Pack.ZIP && it.isNotEmpty() }?.let { editable ->
+                    CharArray(editable.length) { i -> editable[i] }.also { editable.clear() }
+                }
                 pack(entries, folder, edit.text.toString(), kind, level, pass)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ -> passEdit.text?.clear() }
+            .setOnCancelListener { passEdit.text?.clear() }
             .show()
     }
 
@@ -353,9 +356,15 @@ class FileActions(private val activity: MainActivity) {
         ensureWritable(folder) {
             background({ Fs.of(target).stat(target) != null }) { result ->
                 if (result.getOrDefault(false)) {
-                    Dialogs.confirm(activity, "Name already used", "Replace the $name that is already there?") {
-                        Transfer.archive(entries, target, kind, overwrite = true, level = level, password = password)
-                    }
+                    Dialogs.builder(activity)
+                        .setTitle("Name already used")
+                        .setMessage("Replace the $name that is already there?")
+                        .setPositiveButton("OK") { _, _ ->
+                            Transfer.archive(entries, target, kind, overwrite = true, level = level, password = password)
+                        }
+                        .setNegativeButton("Cancel") { _, _ -> password?.fill('\u0000') }
+                        .setOnCancelListener { password?.fill('\u0000') }
+                        .show()
                 } else {
                     Transfer.archive(entries, target, kind, level = level, password = password)
                 }

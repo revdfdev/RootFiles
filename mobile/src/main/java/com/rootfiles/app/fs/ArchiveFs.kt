@@ -39,6 +39,17 @@ object ArchiveFs : FileSystem {
     private val cache = lruMap<String, Index>(MAX_CACHED_INDEXES)
     private val passwords = lruMap<String, CharArray>(MAX_CACHED_PASSWORDS) { it.fill('\u0000') }
     private val charsets = lruMap<String, String>(MAX_CACHED_INDEXES)
+    private val archiveLocks = HashMap<String, Any>()
+
+    private inline fun <T> withArchiveLock(archive: String, block: () -> T): T {
+        val lock = synchronized(archiveLocks) { archiveLocks.getOrPut(archive) { Any() } }
+        return synchronized(lock) { block() }
+    }
+
+    private val devNull = object : OutputStream() {
+        override fun write(b: Int) = Unit
+        override fun write(b: ByteArray, off: Int, len: Int) = Unit
+    }
 
     internal fun <K, V> lruMap(limit: Int, onEvict: (V) -> Unit = {}): MutableMap<K, V> =
         object : LinkedHashMap<K, V>(limit, 0.75f, true) {
@@ -76,7 +87,7 @@ object ArchiveFs : FileSystem {
                         }
                     }
                 }
-                ArchiveKind.TAR -> ArchiveKind.openTar(archive, file.inputStream(), MAX_TAR_LIST_BYTES).use { tar ->
+                ArchiveKind.TAR -> ArchiveKind.openTar(archive, file.inputStream(), maxOf(MAX_TAR_LIST_BYTES, allocatableBytes())).use { tar ->
                     val buf = ByteArray(BLOCK)
                     while (true) {
                         val e = tar.nextEntry ?: break
@@ -84,13 +95,17 @@ object ArchiveFs : FileSystem {
                         if (!e.isDirectory) while (tar.read(buf) >= 0) { /* verify */ }
                     }
                 }
-                ArchiveKind.SEVEN_Z -> sevenZ(archive, file).use { seven ->
-                    val buf = ByteArray(BLOCK)
-                    while (true) {
-                        val e = seven.nextEntry ?: break
-                        currentEntry = e.name
-                        if (!e.isDirectory) while (seven.read(buf) >= 0) { /* verify */ }
+                ArchiveKind.SEVEN_Z -> try {
+                    sevenZ(archive, file).use { seven ->
+                        val buf = ByteArray(BLOCK)
+                        while (true) {
+                            val e = seven.nextEntry ?: break
+                            currentEntry = e.name
+                            if (!e.isDirectory) while (seven.read(buf) >= 0) { /* verify */ }
+                        }
                     }
+                } catch (_: org.apache.commons.compress.PasswordRequiredException) {
+                    throw PasswordRequired(archive)
                 }
                 ArchiveKind.ARJ -> ArjArchiveInputStream(file.inputStream().buffered()).use { arj ->
                     val buf = ByteArray(BLOCK)
@@ -101,21 +116,27 @@ object ArchiveFs : FileSystem {
                     }
                 }
                 ArchiveKind.SINGLE -> {
-                    currentEntry = ArchiveKind.baseName(file.name)
-                    ArchiveKind.openSingle(file.name, file.inputStream()).use { input ->
+                    val singleName = Paths.name(archive)
+                    currentEntry = ArchiveKind.baseName(singleName)
+                    bounded(ArchiveKind.openSingle(singleName, file.inputStream()), allocatableBytes()).use { input ->
                         val buf = ByteArray(BLOCK)
                         while (input.read(buf) >= 0) { /* verify */ }
                     }
                 }
                 ArchiveKind.RAR, ArchiveKind.LIBARCHIVE -> libarchive(archive, file) { name, isDir, _, _, copy ->
                     currentEntry = name
-                    if (!isDir) copy(OutputStream.nullOutputStream())
+                    if (!isDir) copy(devNull)
                 }
                 null -> throw IOException("This type of archive is not supported")
             }
             null
         } catch (e: PasswordRequired) {
             throw e
+        } catch (e: ZipException) {
+            if (e.type == ZipException.Type.WRONG_PASSWORD || e.message?.contains("password", ignoreCase = true) == true) {
+                throw PasswordRequired(archive)
+            }
+            currentEntry
         } catch (_: Exception) {
             currentEntry
         }
@@ -205,7 +226,7 @@ object ArchiveFs : FileSystem {
                 ArchiveKind.ZIP -> zip(archive, file).use { zip ->
                     zip.fileHeaders.forEach { add(it.fileName, it.isDirectory, it.uncompressedSize, it.lastModifiedTimeEpoch) }
                 }
-                ArchiveKind.TAR -> ArchiveKind.openTar(archive, file.inputStream(), MAX_TAR_LIST_BYTES).use { tar ->
+                ArchiveKind.TAR -> ArchiveKind.openTar(archive, file.inputStream(), maxOf(MAX_TAR_LIST_BYTES, allocatableBytes())).use { tar ->
                     while (true) {
                         val e = tar.nextEntry ?: break
                         add(e.name, e.isDirectory, e.size, e.lastModifiedDate.time)
@@ -225,7 +246,7 @@ object ArchiveFs : FileSystem {
                         add(e.name, e.isDirectory, e.size, e.lastModifiedDate.time)
                     }
                 }
-                ArchiveKind.SINGLE -> add(ArchiveKind.baseName(file.name), false, -1L, file.lastModified())
+                ArchiveKind.SINGLE -> add(ArchiveKind.baseName(Paths.name(archive)), false, -1L, file.lastModified())
                 null -> throw IOException("This type of archive is not supported")
             }
         } catch (e: ZipException) {
@@ -307,12 +328,15 @@ object ArchiveFs : FileSystem {
                 ArchiveKind.ZIP -> {
                     val zip = zip(archive, file)
                     val header = zip.fileHeaders.firstOrNull { safeName(it.fileName) == inner } ?: missing()
-                    if (header.isEncrypted && passwordFor(archive) == null) throw PasswordRequired(archive)
+                    val pass = passwordFor(archive)
+                    val hasPass = pass != null
+                    pass?.fill('\u0000')
+                    if (header.isEncrypted && !hasPass) throw PasswordRequired(archive)
                     closing(bounded(zip.getInputStream(header), allocatableBytes())) { zip.close() }
                 }
                 ArchiveKind.TAR, ArchiveKind.SEVEN_Z, ArchiveKind.RAR, ArchiveKind.LIBARCHIVE, ArchiveKind.ARJ ->
                     (unpacked(archive)[inner] ?: missing()).inputStream()
-                ArchiveKind.SINGLE -> ArchiveKind.openSingle(file.name, file.inputStream())
+                ArchiveKind.SINGLE -> bounded(ArchiveKind.openSingle(Paths.name(archive), file.inputStream()), allocatableBytes())
                 null -> missing()
             }
         } catch (e: ZipException) {
@@ -360,9 +384,9 @@ object ArchiveFs : FileSystem {
                     }
                 }
             } else if (kind == ArchiveKind.SINGLE) {
-                val file = target(ArchiveKind.baseName(index.file.name))
+                val file = target(ArchiveKind.baseName(Paths.name(archive)))
                 if (file != null && !complete) {
-                    ArchiveKind.openSingle(index.file.name, index.file.inputStream()).use { input ->
+                    ArchiveKind.openSingle(Paths.name(archive), index.file.inputStream()).use { input ->
                         sink(file).use { input.copyTo(it) }
                     }
                 }
@@ -423,8 +447,11 @@ object ArchiveFs : FileSystem {
             Archive.setCharset(reader, "UTF-8".toByteArray())
             Archive.readSupportFilterAll(reader)
             Archive.readSupportFormatAll(reader)
+            var passBytes: ByteArray? = null
             if (pass != null) {
-                Archive.readAddPassphrase(reader, String(pass).toByteArray(Charsets.UTF_8))
+                val encoded = Charsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(pass))
+                passBytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
+                Archive.readAddPassphrase(reader, passBytes)
             }
             val parts = splitParts(file)
             if (parts.size > 1) {
@@ -464,6 +491,7 @@ object ArchiveFs : FileSystem {
                     }
                 }
             }
+            passBytes?.fill(0)
         } finally {
             pass?.fill('\u0000')
             Archive.readFree(reader)
@@ -516,7 +544,19 @@ object ArchiveFs : FileSystem {
         val (archive, rawInner) = Paths.splitArchive(path)
         if (!isEditableZip(archive)) readOnly()
         val inner = safeName(rawInner) ?: throw IOException("Invalid entry name")
-        return Triple(archive, zip(archive, File(archive)), inner)
+        val zf = zip(archive, File(archive))
+        if (zf.isSplitArchive) {
+            zf.close()
+            throw IOException("Split ZIP archives are read-only")
+        }
+        val pass = passwordFor(archive)
+        val hasPass = pass != null && pass.isNotEmpty()
+        pass?.fill('\u0000')
+        if (zf.fileHeaders.any { it.isEncrypted } && !hasPass) {
+            zf.close()
+            throw PasswordRequired(archive)
+        }
+        return Triple(archive, zf, inner)
     }
 
     private fun readOnly(): Nothing = throw IOException("Archives are read-only")
@@ -534,21 +574,27 @@ object ArchiveFs : FileSystem {
                 closed = true
                 try {
                     super.close()
-                    zipFile.use { zf ->
-                        zf.fileHeaders.firstOrNull { safeName(it.fileName) == inner }?.let { zf.removeFile(it.fileName) }
-                        val pass = passwordFor(archive)
-                        val params = ZipParameters().apply {
-                            fileNameInZip = inner
-                            if (pass != null) {
-                                isEncryptFiles = true
-                                encryptionMethod = EncryptionMethod.AES
-                                aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                    withArchiveLock(archive) {
+                        try {
+                            zipFile.use { zf ->
+                                val pass = passwordFor(archive)
+                                val encrypted = pass != null && pass.isNotEmpty()
+                                val params = ZipParameters().apply {
+                                    fileNameInZip = inner
+                                    if (encrypted) {
+                                        isEncryptFiles = true
+                                        encryptionMethod = EncryptionMethod.AES
+                                        aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                                    }
+                                }
+                                pass?.fill('\u0000')
+                                temp.inputStream().use { input -> zf.addStream(input, params) }
                             }
+                            synchronized(cache) { cache.remove(archive) }
+                        } catch (e: ZipException) {
+                            throw zipError(archive, e)
                         }
-                        pass?.fill('\u0000')
-                        temp.inputStream().use { input -> zf.addStream(input, params) }
                     }
-                    synchronized(cache) { cache.remove(archive) }
                 } finally {
                     temp.delete()
                 }
@@ -558,46 +604,81 @@ object ArchiveFs : FileSystem {
 
     override fun mkdir(path: String) {
         val (archive, zipFile, inner) = editableZip(path)
-        zipFile.use { zf ->
-            if (zf.fileHeaders.none { safeName(it.fileName) == inner }) {
-                zf.addStream(ByteArray(0).inputStream(), ZipParameters().apply { fileNameInZip = "$inner/" })
+        withArchiveLock(archive) {
+            try {
+                zipFile.use { zf ->
+                    if (zf.fileHeaders.none { safeName(it.fileName) == inner }) {
+                        zf.addStream(ByteArray(0).inputStream(), ZipParameters().apply { fileNameInZip = "$inner/" })
+                    }
+                }
+                synchronized(cache) { cache.remove(archive) }
+            } catch (e: ZipException) {
+                throw zipError(archive, e)
             }
         }
-        synchronized(cache) { cache.remove(archive) }
     }
 
     override fun delete(path: String) {
         val (archive, zipFile, inner) = editableZip(path)
-        zipFile.use { zf ->
-            val targets = zf.fileHeaders
-                .filter { val s = safeName(it.fileName); s == inner || s?.startsWith("$inner/") == true }
-                .map { it.fileName }
-            if (targets.isNotEmpty()) zf.removeFiles(targets)
+        withArchiveLock(archive) {
+            try {
+                zipFile.use { zf ->
+                    val targets = zf.fileHeaders
+                        .filter { val s = safeName(it.fileName); s == inner || s?.startsWith("$inner/") == true }
+                        .map { it.fileName }
+                    if (targets.isNotEmpty()) zf.removeFiles(targets)
+                }
+                synchronized(cache) { cache.remove(archive) }
+            } catch (e: ZipException) {
+                throw zipError(archive, e)
+            }
         }
-        synchronized(cache) { cache.remove(archive) }
     }
 
     override fun rename(from: String, to: String) {
         val (archive, zipFile, oldInner) = editableZip(from)
         val (toArchive, rawTo) = Paths.splitArchive(to)
-        if (toArchive != archive) throw IOException("Cannot rename across archives")
-        val newInner = safeName(rawTo) ?: throw IOException("Invalid entry name")
-        zipFile.use { zf ->
-            val mapping = LinkedHashMap<String, String>()
-            for (h in zf.fileHeaders) {
-                val s = safeName(h.fileName) ?: continue
-                when {
-                    s == oldInner -> mapping[h.fileName] = if (h.isDirectory) "$newInner/" else newInner
-                    s.startsWith("$oldInner/") -> {
-                        val suffix = s.removePrefix(oldInner)
-                        mapping[h.fileName] = if (h.isDirectory) "$newInner$suffix/" else "$newInner$suffix"
-                    }
-                }
-            }
-            if (mapping.isEmpty()) throw FileNotFoundException("$oldInner is not in the archive")
-            zf.renameFiles(mapping)
+        if (toArchive != archive) {
+            zipFile.close()
+            throw IOException("Cannot rename across archives")
         }
-        synchronized(cache) { cache.remove(archive) }
+        val newInner = safeName(rawTo) ?: run {
+            zipFile.close()
+            throw IOException("Invalid entry name")
+        }
+        if (newInner == oldInner) {
+            zipFile.close()
+            return
+        }
+        if (newInner.startsWith("$oldInner/")) {
+            zipFile.close()
+            throw IOException("A folder can't be moved inside itself")
+        }
+        withArchiveLock(archive) {
+            try {
+                zipFile.use { zf ->
+                    if (zf.fileHeaders.any { val s = safeName(it.fileName); s == newInner || s?.startsWith("$newInner/") == true }) {
+                        throw IOException("${Paths.name(newInner)} already exists")
+                    }
+                    val mapping = LinkedHashMap<String, String>()
+                    for (h in zf.fileHeaders) {
+                        val s = safeName(h.fileName) ?: continue
+                        when {
+                            s == oldInner -> mapping[h.fileName] = if (h.isDirectory) "$newInner/" else newInner
+                            s.startsWith("$oldInner/") -> {
+                                val suffix = s.removePrefix(oldInner)
+                                mapping[h.fileName] = if (h.isDirectory) "$newInner$suffix/" else "$newInner$suffix"
+                            }
+                        }
+                    }
+                    if (mapping.isEmpty()) throw FileNotFoundException("$oldInner is not in the archive")
+                    zf.renameFiles(mapping)
+                }
+                synchronized(cache) { cache.remove(archive) }
+            } catch (e: ZipException) {
+                throw zipError(archive, e)
+            }
+        }
     }
 }
 

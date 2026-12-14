@@ -1000,4 +1000,44 @@ class LogicTest {
 
         dir.deleteRecursively()
     }
+
+    @Test fun reviewP1FixesHold() {
+        val dir = Files.createTempDirectory("p1fixes").toFile()
+
+        // B1: moving/copying an archive into itself is rejected
+        val arc = File(dir, "self.zip")
+        java.util.zip.ZipOutputStream(arc.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("a.txt"))
+            zos.write("1".toByteArray())
+            zos.closeEntry()
+        }
+        val arcEntry = FileEntry(arc.name, arc.path, isDir = false, size = arc.length())
+        assertTrue(
+            runCatching {
+                com.rootfiles.app.ops.Transfer.validateCopyTarget(arcEntry, Paths.archiveRoot(arc.path))
+            }.exceptionOrNull() is java.io.IOException,
+        )
+
+        // B3: rename collision inside zip is rejected
+        ArchiveFs.write(Paths.archiveRoot(arc.path) + "b.txt").use { it.write("2".toByteArray()) }
+        assertTrue(
+            runCatching {
+                ArchiveFs.rename(Paths.archiveRoot(arc.path) + "a.txt", Paths.archiveRoot(arc.path) + "b.txt")
+            }.exceptionOrNull() is java.io.IOException,
+        )
+
+        // B4: test() on locked zip throws PasswordRequired instead of returning corrupt entry
+        val locked = File(dir, "locked.zip")
+        val lockedEntry = File(dir, "secret.txt").apply { writeText("secret") }
+        com.rootfiles.app.ops.Transfer.packToFile(
+            listOf(FileEntry(lockedEntry.name, lockedEntry.path, false, lockedEntry.length())),
+            locked,
+            com.rootfiles.app.ops.Transfer.Pack.ZIP,
+            com.rootfiles.app.ops.Transfer.Level.NORMAL,
+            "pw".toCharArray(),
+        )
+        assertTrue(runCatching { ArchiveFs.test(locked.path) }.exceptionOrNull() is com.rootfiles.app.fs.PasswordRequired)
+
+        dir.deleteRecursively()
+    }
 }

@@ -36,14 +36,19 @@ private const val PART = ".rfpart"
 /** Copy, move, delete, link and archive jobs. */
 object Transfer {
 
+    internal fun validateCopyTarget(source: FileEntry, destDir: String) {
+        if (source.isDir && Paths.isWithin(destDir, source.path)) {
+            throw IOException("A folder can't be pasted inside itself")
+        }
+        if (Paths.isArchive(destDir) && Paths.splitArchive(destDir).first == source.path) {
+            throw IOException("An archive can't be pasted inside itself")
+        }
+    }
+
     fun copy(sources: List<FileEntry>, destDir: String, move: Boolean): Job {
         val verb = if (move) "Move" else "Copy"
         return Operations.start("${if (move) "Moving" else "Copying"} ${describe(sources)}", verb) { job ->
-            sources.forEach { source ->
-                if (source.isDir && Paths.isWithin(destDir, source.path)) {
-                    throw IOException("A folder can't be pasted inside itself")
-                }
-            }
+            sources.forEach { validateCopyTarget(it, destDir) }
             makeFolders(destDir)
             sources.forEach { measure(job, it, 0) }
             for (source in sources) {
