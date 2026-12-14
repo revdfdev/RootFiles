@@ -966,4 +966,38 @@ class LogicTest {
 
         dir.deleteRecursively()
     }
+
+    @Test fun editZipInPlaceAddsRenamesAndDeletes() {
+        val dir = Files.createTempDirectory("editzip").toFile()
+        val zip = File(dir, "box.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("old.txt"))
+            zos.write("hello".toByteArray())
+            zos.closeEntry()
+        }
+        assertTrue(ArchiveFs.isEditableZip(zip.path))
+        assertFalse(ArchiveFs.isEditableZip(File(dir, "a.7z").path))
+
+        // Add file & folder
+        ArchiveFs.mkdir(Paths.archiveRoot(zip.path) + "docs")
+        ArchiveFs.write(Paths.archiveRoot(zip.path) + "docs/note.txt").use { it.write("world".toByteArray()) }
+        assertEquals(setOf("old.txt", "docs"), ArchiveFs.list(Paths.archiveRoot(zip.path)).map { it.name }.toSet())
+
+        // Rename file & folder
+        ArchiveFs.rename(Paths.archiveRoot(zip.path) + "old.txt", Paths.archiveRoot(zip.path) + "new.txt")
+        ArchiveFs.rename(Paths.archiveRoot(zip.path) + "docs", Paths.archiveRoot(zip.path) + "notes")
+        assertEquals(setOf("new.txt", "notes"), ArchiveFs.list(Paths.archiveRoot(zip.path)).map { it.name }.toSet())
+        assertEquals("world", ArchiveFs.read(Paths.archiveRoot(zip.path) + "notes/note.txt").bufferedReader().readText())
+
+        // Delete folder & file
+        ArchiveFs.delete(Paths.archiveRoot(zip.path) + "notes")
+        assertEquals(listOf("new.txt"), ArchiveFs.list(Paths.archiveRoot(zip.path)).map { it.name })
+
+        // Opens cleanly in standard java.util.zip.ZipFile
+        java.util.zip.ZipFile(zip).use { std ->
+            assertEquals("hello", std.getInputStream(std.getEntry("new.txt")).bufferedReader().readText())
+        }
+
+        dir.deleteRecursively()
+    }
 }

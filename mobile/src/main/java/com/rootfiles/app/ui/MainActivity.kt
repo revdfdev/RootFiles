@@ -637,11 +637,14 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
         item("Find files") { search() }
         if (Paths.isArchive(tab.path)) item("Extract all…") { actions.unpack(Paths.splitArchive(tab.path).first) }
-        if (Prefs.newItemsInMenu && tab.kind != TabKind.SEARCH && !Paths.isArchive(tab.path)) {
+        val editableArchive = Paths.isArchive(tab.path) && ArchiveFs.isEditableZip(Paths.splitArchive(tab.path).first)
+        if (Prefs.newItemsInMenu && tab.kind != TabKind.SEARCH && (!Paths.isArchive(tab.path) || editableArchive)) {
             item("New folder") { actions.create(tab.path, folder = true) }
             item("New file") { actions.create(tab.path, folder = false) }
-            item("Add a tab") { showNew(tabsOnly = true) }
-            item("Add a network share") { newServer() }
+            if (!Paths.isArchive(tab.path)) {
+                item("Add a tab") { showNew(tabsOnly = true) }
+                item("Add a network share") { newServer() }
+            }
         }
         if (Session.tabs.size > 1) item("Close this tab") { confirmClose() }
     }
@@ -1183,9 +1186,11 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     private fun paste() {
         val clipboard = Session.clipboard ?: return
         val tab = Session.tab ?: return
+        val editableArchive = Paths.isArchive(tab.path) && ArchiveFs.isEditableZip(Paths.splitArchive(tab.path).first)
         when {
             tab.kind == TabKind.SEARCH -> toast("Pick a folder to paste into")
-            Paths.isArchive(tab.path) -> toast("Archives are read-only")
+            Paths.isArchive(tab.path) && !editableArchive -> toast("Archives are read-only")
+            editableArchive && clipboard.action == Clipboard.Action.LINK -> toast("Archives can't hold links")
             else -> {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -1217,7 +1222,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             tab.kind == TabKind.SEARCH -> if (tab.entries.size == 1) "1 match" else "${tab.entries.size} matches"
             Paths.isSmb(path) -> "Network share"
             Paths.isSaf(path) -> "Other storage"
-            Paths.isArchive(path) -> "Archive, read-only"
+            Paths.isArchive(path) ->
+                if (ArchiveFs.isEditableZip(Paths.splitArchive(path).first)) "ZIP archive" else "Archive, read-only"
             else -> null
         }
         if (fixed != null) {

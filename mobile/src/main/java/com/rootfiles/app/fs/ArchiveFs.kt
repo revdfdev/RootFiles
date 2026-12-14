@@ -5,6 +5,9 @@ import com.rootfiles.app.App
 import com.rootfiles.app.ops.ArchiveKind
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.EncryptionMethod
 import me.zhanghai.android.libarchive.Archive
 import me.zhanghai.android.libarchive.ArchiveEntry
 import me.zhanghai.android.libarchive.ArchiveException
@@ -485,9 +488,11 @@ object ArchiveFs : FileSystem {
     private const val MAX_ENTRIES = 100_000
     private const val MAX_TAR_LIST_BYTES = 512L * 1024 * 1024
 
-    private fun allocatableBytes(): Long {
+    private fun allocatableBytes(): Long = try {
         val storage = App.instance.getSystemService(StorageManager::class.java)
-        return storage.getAllocatableBytes(storage.getUuidForPath(App.instance.cacheDir))
+        storage.getAllocatableBytes(storage.getUuidForPath(App.instance.cacheDir))
+    } catch (_: UninitializedPropertyAccessException) {
+        Long.MAX_VALUE
     }
 
     internal fun bounded(input: InputStream, limit: Long): InputStream = object : java.io.FilterInputStream(input) {
@@ -504,12 +509,96 @@ object ArchiveFs : FileSystem {
         override fun skip(n: Long): Long = super.skip(n).also { count(it) }
     }
 
+    fun isEditableZip(archive: String): Boolean =
+        Paths.isLocal(archive) && archive.lowercase().endsWith(".zip") && File(archive).canWrite()
+
+    private fun editableZip(path: String): Triple<String, ZipFile, String> {
+        val (archive, rawInner) = Paths.splitArchive(path)
+        if (!isEditableZip(archive)) readOnly()
+        val inner = safeName(rawInner) ?: throw IOException("Invalid entry name")
+        return Triple(archive, zip(archive, File(archive)), inner)
+    }
+
     private fun readOnly(): Nothing = throw IOException("Archives are read-only")
     override val writable get() = false
-    override fun write(path: String): OutputStream = readOnly()
-    override fun mkdir(path: String) = readOnly()
-    override fun delete(path: String) = readOnly()
-    override fun rename(from: String, to: String) = readOnly()
+
+    override fun write(path: String): OutputStream {
+        val (archive, zipFile, inner) = editableZip(path)
+        val temp = java.nio.file.Files.createTempFile("rfzip", ".part").toFile()
+        val raw = temp.outputStream()
+        return object : FilterOutputStream(raw) {
+            private var closed = false
+            override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
+            override fun close() {
+                if (closed) return
+                closed = true
+                try {
+                    super.close()
+                    zipFile.use { zf ->
+                        zf.fileHeaders.firstOrNull { safeName(it.fileName) == inner }?.let { zf.removeFile(it.fileName) }
+                        val pass = passwordFor(archive)
+                        val params = ZipParameters().apply {
+                            fileNameInZip = inner
+                            if (pass != null) {
+                                isEncryptFiles = true
+                                encryptionMethod = EncryptionMethod.AES
+                                aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                            }
+                        }
+                        pass?.fill('\u0000')
+                        temp.inputStream().use { input -> zf.addStream(input, params) }
+                    }
+                    synchronized(cache) { cache.remove(archive) }
+                } finally {
+                    temp.delete()
+                }
+            }
+        }
+    }
+
+    override fun mkdir(path: String) {
+        val (archive, zipFile, inner) = editableZip(path)
+        zipFile.use { zf ->
+            if (zf.fileHeaders.none { safeName(it.fileName) == inner }) {
+                zf.addStream(ByteArray(0).inputStream(), ZipParameters().apply { fileNameInZip = "$inner/" })
+            }
+        }
+        synchronized(cache) { cache.remove(archive) }
+    }
+
+    override fun delete(path: String) {
+        val (archive, zipFile, inner) = editableZip(path)
+        zipFile.use { zf ->
+            val targets = zf.fileHeaders
+                .filter { val s = safeName(it.fileName); s == inner || s?.startsWith("$inner/") == true }
+                .map { it.fileName }
+            if (targets.isNotEmpty()) zf.removeFiles(targets)
+        }
+        synchronized(cache) { cache.remove(archive) }
+    }
+
+    override fun rename(from: String, to: String) {
+        val (archive, zipFile, oldInner) = editableZip(from)
+        val (toArchive, rawTo) = Paths.splitArchive(to)
+        if (toArchive != archive) throw IOException("Cannot rename across archives")
+        val newInner = safeName(rawTo) ?: throw IOException("Invalid entry name")
+        zipFile.use { zf ->
+            val mapping = LinkedHashMap<String, String>()
+            for (h in zf.fileHeaders) {
+                val s = safeName(h.fileName) ?: continue
+                when {
+                    s == oldInner -> mapping[h.fileName] = if (h.isDirectory) "$newInner/" else newInner
+                    s.startsWith("$oldInner/") -> {
+                        val suffix = s.removePrefix(oldInner)
+                        mapping[h.fileName] = if (h.isDirectory) "$newInner$suffix/" else "$newInner$suffix"
+                    }
+                }
+            }
+            if (mapping.isEmpty()) throw FileNotFoundException("$oldInner is not in the archive")
+            zf.renameFiles(mapping)
+        }
+        synchronized(cache) { cache.remove(archive) }
+    }
 }
 
 /** Counts the bytes of one unpack across all its files, and fails before more than [limit] are written. */

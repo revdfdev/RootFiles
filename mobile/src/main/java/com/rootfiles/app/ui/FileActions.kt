@@ -64,8 +64,11 @@ class FileActions(private val activity: MainActivity) {
         if (entries.isEmpty()) return listOf(Act.SELECT_ALL)
         val one = entries.singleOrNull()
         if (Paths.isArchive(tab.path)) {
+            val editable = ArchiveFs.isEditableZip(Paths.splitArchive(tab.path).first)
             val list = mutableListOf(Act.EXTRACT, Act.COPY, Act.SELECT_ALL)
+            if (editable) list.add(Act.DELETE)
             if (one != null) {
+                if (editable) list.add(Act.RENAME)
                 list.add(Act.PROPERTIES)
                 if (!one.isDir) list.addAll(listOf(Act.OPEN_WITH, Act.SEND, Act.VIEW_TEXT))
             }
