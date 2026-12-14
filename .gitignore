@@ -16,3 +16,8 @@ keystore.properties
 # test screenshots, kept local only
 shots/
 .env
+
+# workspace-linked agent files (live in agent-config/workspaces/rootfiles)
+.agents
+AGENTS.md
+CLAUDE.md
