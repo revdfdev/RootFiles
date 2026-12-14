@@ -25,16 +25,19 @@ enum class ArchiveKind(private val endings: List<String>) {
             return if (ending == null) name else name.dropLast(ending.length).ifEmpty { name }
         }
 
-        fun openTar(name: String, raw: InputStream): TarArchiveInputStream {
+        const val MAX_MEMORY_LIMIT_KB = 64 * 1024
+
+        fun openTar(name: String, raw: InputStream, maxBytes: Long = Long.MAX_VALUE): TarArchiveInputStream {
             val lower = name.lowercase()
             val buffered = raw.buffered()
             val plain: InputStream = when {
                 lower.endsWith("gz") -> GzipCompressorInputStream(buffered, true)
                 lower.endsWith("bz2") -> BZip2CompressorInputStream(buffered, true)
-                lower.endsWith("xz") -> XZCompressorInputStream(buffered, true)
+                lower.endsWith("xz") -> XZCompressorInputStream(buffered, true, MAX_MEMORY_LIMIT_KB)
                 else -> buffered
             }
-            return TarArchiveInputStream(plain)
+            val limited = if (maxBytes < Long.MAX_VALUE) com.rootfiles.app.fs.ArchiveFs.bounded(plain, maxBytes) else plain
+            return TarArchiveInputStream(limited)
         }
     }
 }

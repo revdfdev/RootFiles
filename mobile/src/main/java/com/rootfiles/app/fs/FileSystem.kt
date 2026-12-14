@@ -59,8 +59,18 @@ object LocalFs : FileSystem {
     }
 
     override fun delete(path: String) {
-        val entry = stat(path) ?: return
-        if (entry.isDir && !entry.isLink) {
+        val p = File(path).toPath()
+        val attrs = try {
+            java.nio.file.Files.readAttributes(
+                p,
+                java.nio.file.attribute.BasicFileAttributes::class.java,
+                java.nio.file.LinkOption.NOFOLLOW_LINKS,
+            )
+        } catch (_: java.nio.file.NoSuchFileException) {
+            return
+        }
+        if (attrs.isDirectory && !attrs.isSymbolicLink) {
+            if (java.nio.file.Files.isSymbolicLink(p)) throw IOException("Refusing to delete through a link: $path")
             val children = File(path).list() ?: throw IOException("Permission denied: $path")
             children.forEach { delete(Paths.child(path, it)) }
         }
@@ -120,8 +130,11 @@ object RootFs : FileSystem {
         }
     }
 
+    internal fun writeScript(path: String) =
+        "if [ -L ${quote(path)} ]; then echo 'Refusing to write through a link' >&2; exit 1; fi; cat > ${quote(path)}"
+
     // "cat >" keeps the owner and permissions of a file that is already there
-    override fun write(path: String): OutputStream = streamTo("cat > ${quote(path)}", path)
+    override fun write(path: String): OutputStream = streamTo(writeScript(path), path)
 
     /** Feeds what is written to [script]'s input; closing fails with its error text when it doesn't succeed. */
     private fun streamTo(script: String, path: String): OutputStream {

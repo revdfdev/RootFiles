@@ -749,4 +749,78 @@ class LogicTest {
         assertFalse(Opener.isOwnPath("/storage/emulated/0/Android/data/app.pkg.other/x", own))
         assertFalse(Opener.isOwnPath("/data/data/APP.PKG/x", listOf(File("/data/data/app.pkg"))))
     }
+
+    @Test fun remoteEntryNamesAndCopyTargetsCannotEscape() {
+        assertTrue(Paths.isSafeEntryName("report.pdf"))
+        assertFalse(Paths.isSafeEntryName(".."))
+        assertFalse(Paths.isSafeEntryName("a/b"))
+        assertFalse(Paths.isSafeEntryName("a\\b"))
+
+        val folder = Files.createTempDirectory("rf").toFile()
+        assertEquals(File(folder, "photo.jpg").canonicalFile, Opener.safeChild(folder, "photo.jpg").canonicalFile)
+        assertTrue(runCatching { Opener.safeChild(folder, "../store.xml") }.exceptionOrNull() is java.io.IOException)
+        assertTrue(runCatching { Opener.safeChild(folder, "a/b.txt") }.exceptionOrNull() is java.io.IOException)
+
+        assertEquals("/dest/file.txt", com.rootfiles.app.ops.Transfer.targetPath("/dest", "file.txt"))
+        assertTrue(runCatching { com.rootfiles.app.ops.Transfer.targetPath("/dest", "../evil") }.exceptionOrNull() is java.io.IOException)
+        assertTrue(runCatching { com.rootfiles.app.ops.Transfer.targetPath("smb://id/share", "a\\b") }.exceptionOrNull() is java.io.IOException)
+    }
+
+    @Test fun writeScriptRefusesSymlinkTarget() {
+        assumeTrue(File("/bin/sh").exists())
+        val folder = Files.createTempDirectory("rf").toFile()
+        val real = File(folder, "real").apply { writeText("keep") }
+        val link = File(folder, "out.rfpart").also { Files.createSymbolicLink(it.toPath(), real.toPath()) }
+        val p = ProcessBuilder("/bin/sh", "-c", RootFs.writeScript(link.path)).start()
+        p.outputStream.use { it.write("overwrite".toByteArray()) }
+        assertTrue(p.waitFor() != 0)
+        assertEquals("keep", real.readText())
+        folder.deleteRecursively()
+    }
+
+    @Test fun localDeleteDoesNotFollowSymlinkedDir() {
+        val folder = Files.createTempDirectory("rf").toFile()
+        val target = File(folder, "target").apply { mkdirs() }
+        val secret = File(target, "secret.txt").apply { writeText("keep") }
+        val link = File(folder, "link").also { Files.createSymbolicLink(it.toPath(), target.toPath()) }
+        com.rootfiles.app.fs.LocalFs.delete(link.path)
+        assertFalse(Files.exists(link.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertTrue(secret.exists())
+        folder.deleteRecursively()
+    }
+
+    @Test fun replacingSymlinkedDirUnlinksBeforeMkdir() {
+        val folder = Files.createTempDirectory("rf").toFile()
+        val target = File(folder, "target").apply { mkdirs() }
+        val link = File(folder, "dir").also { Files.createSymbolicLink(it.toPath(), target.toPath()) }
+        com.rootfiles.app.ops.Transfer.prepareDir(com.rootfiles.app.fs.LocalFs, link.path, merging = false, existingLink = true)
+        assertFalse(Files.isSymbolicLink(link.toPath()))
+        assertTrue(Files.isDirectory(link.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        folder.deleteRecursively()
+    }
+
+    @Test fun archiveStreamAndTarLimitsStopBombs() {
+        val raw = ByteArray(2048) { 'a'.code.toByte() }
+        val bounded = ArchiveFs.bounded(raw.inputStream(), 100)
+        assertTrue(runCatching { bounded.readBytes() }.exceptionOrNull() is java.io.IOException)
+
+        val tarBytes = java.io.ByteArrayOutputStream().also { out ->
+            org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream(out).use { gz ->
+                org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(gz).use { tar ->
+                    val entry = org.apache.commons.compress.archivers.tar.TarArchiveEntry("big.txt")
+                    entry.size = raw.size.toLong()
+                    tar.putArchiveEntry(entry)
+                    tar.write(raw)
+                    tar.closeArchiveEntry()
+                }
+            }
+        }.toByteArray()
+        assertTrue(
+            runCatching {
+                ArchiveKind.openTar("bomb.tar.gz", tarBytes.inputStream(), maxBytes = 100).use { tar ->
+                    while (tar.nextEntry != null) { /* skip */ }
+                }
+            }.exceptionOrNull() is java.io.IOException,
+        )
+    }
 }

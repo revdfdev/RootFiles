@@ -78,6 +78,7 @@ object ArchiveFs : FileSystem {
         }
         val entries = LinkedHashMap<String, FileEntry>()
         fun add(rawName: String, isDir: Boolean, size: Long, modified: Long) {
+            if (entries.size >= MAX_ENTRIES) throw IOException("This archive has too many entries")
             val name = safeName(rawName) ?: return
             // folders that are only implied by the files inside them
             var slash = name.indexOf('/')
@@ -97,7 +98,7 @@ object ArchiveFs : FileSystem {
                 ArchiveKind.ZIP -> zip(archive, file).use { zip ->
                     zip.fileHeaders.forEach { add(it.fileName, it.isDirectory, it.uncompressedSize, it.lastModifiedTimeEpoch) }
                 }
-                ArchiveKind.TAR -> ArchiveKind.openTar(archive, file.inputStream()).use { tar ->
+                ArchiveKind.TAR -> ArchiveKind.openTar(archive, file.inputStream(), MAX_TAR_LIST_BYTES).use { tar ->
                     while (true) {
                         val e = tar.nextEntry ?: break
                         add(e.name, e.isDirectory, e.size, e.lastModifiedDate.time)
@@ -129,7 +130,11 @@ object ArchiveFs : FileSystem {
     private fun zip(archive: String, file: File) = ZipFile(file).apply { passwordFor(archive)?.let { setPassword(it) } }
 
     private fun sevenZ(archive: String, file: File): SevenZFile = try {
-        SevenZFile.builder().setFile(file).apply { passwordFor(archive)?.let { setPassword(it) } }.get()
+        SevenZFile.builder()
+            .setFile(file)
+            .setMaxMemoryLimitKb(ArchiveKind.MAX_MEMORY_LIMIT_KB)
+            .apply { passwordFor(archive)?.let { setPassword(it) } }
+            .get()
     } catch (e: org.apache.commons.compress.PasswordRequiredException) {
         throw PasswordRequired(archive)
     }
@@ -162,7 +167,7 @@ object ArchiveFs : FileSystem {
                     val zip = zip(archive, file)
                     val header = zip.fileHeaders.firstOrNull { safeName(it.fileName) == inner } ?: missing()
                     if (header.isEncrypted && passwordFor(archive) == null) throw PasswordRequired(archive)
-                    closing(zip.getInputStream(header)) { zip.close() }
+                    closing(bounded(zip.getInputStream(header), allocatableBytes())) { zip.close() }
                 }
                 ArchiveKind.TAR, ArchiveKind.SEVEN_Z, ArchiveKind.RAR -> (unpacked(archive)[inner] ?: missing()).inputStream()
                 null -> missing()
@@ -194,8 +199,7 @@ object ArchiveFs : FileSystem {
             dir.mkdirs()
         }
         // a small archive can unpack to more than the phone holds, so stop before storage runs low
-        val storage = App.instance.getSystemService(StorageManager::class.java)
-        val budget = SpaceBudget(storage.getAllocatableBytes(storage.getUuidForPath(App.instance.cacheDir)))
+        val budget = SpaceBudget(allocatableBytes())
         fun sink(file: File) = budget.wrap(file.outputStream())
         try {
             if (ArchiveKind.of(archive) == ArchiveKind.RAR) {
@@ -290,6 +294,28 @@ object ArchiveFs : FileSystem {
                 then()
             }
         }
+    }
+
+    private const val MAX_ENTRIES = 100_000
+    private const val MAX_TAR_LIST_BYTES = 512L * 1024 * 1024
+
+    private fun allocatableBytes(): Long {
+        val storage = App.instance.getSystemService(StorageManager::class.java)
+        return storage.getAllocatableBytes(storage.getUuidForPath(App.instance.cacheDir))
+    }
+
+    internal fun bounded(input: InputStream, limit: Long): InputStream = object : java.io.FilterInputStream(input) {
+        private var readBytes = 0L
+        private fun count(n: Long) {
+            if (n <= 0) return
+            if (readBytes + n > limit) {
+                throw IOException("There isn't enough free space to open this archive. It unpacks to more than the space left on this phone.")
+            }
+            readBytes += n
+        }
+        override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { count(it.toLong()) }
+        override fun skip(n: Long): Long = super.skip(n).also { count(it) }
     }
 
     private fun readOnly(): Nothing = throw IOException("Archives are read-only")

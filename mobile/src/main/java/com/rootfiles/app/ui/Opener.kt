@@ -180,6 +180,13 @@ object Opener {
         return isOwnPath(path, ownDirs)
     }
 
+    internal fun safeChild(folder: File, name: String): File {
+        if (!Paths.isValidName(name)) throw IOException("Invalid file name")
+        val file = File(folder, name)
+        if (file.canonicalFile.parentFile != folder.canonicalFile) throw IOException("Invalid file name")
+        return file
+    }
+
     /** A link other apps can read. Files only root or the network can reach, and Root Files' own data, are copied to the cache first. */
     @Throws(IOException::class)
     fun contentUri(context: Context, entry: FileEntry, ownDirs: List<File> = ownDirs(context)): Uri {
@@ -187,7 +194,7 @@ object Opener {
         if (needsCopy(entry.path, ownDirs)) {
             val folder = File(context.cacheDir, "open/${(entry.path + entry.modified + entry.size).hashCode()}")
             folder.mkdirs()
-            file = File(folder, entry.name)
+            file = safeChild(folder, entry.name)
             val part = File(folder, ".part")
             Fs.of(entry.path).read(entry.path).use { input -> part.outputStream().use { input.copyTo(it) } }
             if (!part.renameTo(file)) throw IOException("Could not prepare the file")

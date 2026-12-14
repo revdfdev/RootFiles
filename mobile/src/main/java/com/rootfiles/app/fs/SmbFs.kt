@@ -103,7 +103,7 @@ object SmbFs : FileSystem {
     override fun list(dir: String): List<FileEntry> {
         val at = open(dir)
         return guard {
-            at.share.list(at.inner).filter { it.fileName != "." && it.fileName != ".." }.map {
+            at.share.list(at.inner).filter { Paths.isSafeEntryName(it.fileName) }.map {
                 val isDir = it.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L
                 FileEntry(
                     it.fileName, Paths.child(dir, it.fileName), isDir,

@@ -121,7 +121,7 @@ object SafFs : FileSystem {
                 while (c.moveToNext()) {
                     val name = if (nameIdx >= 0) c.getString(nameIdx) else null
                     val childId = if (idIdx >= 0) c.getString(idIdx) else null
-                    if (name.isNullOrEmpty() || childId.isNullOrEmpty()) continue
+                    if (name.isNullOrEmpty() || childId.isNullOrEmpty() || !Paths.isSafeEntryName(name)) continue
                     val mime = if (mimeIdx >= 0) c.getString(mimeIdx) else null
                     val isDir = mime == Document.MIME_TYPE_DIR
                     val size = if (!isDir && sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx) else -1L
@@ -151,7 +151,8 @@ object SafFs : FileSystem {
                     val mimeIdx = c.getColumnIndex(Document.COLUMN_MIME_TYPE)
                     val sizeIdx = c.getColumnIndex(Document.COLUMN_SIZE)
                     val modIdx = c.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
-                    val name = if (nameIdx >= 0) c.getString(nameIdx) ?: Paths.name(path) else Paths.name(path)
+                    val rawName = if (nameIdx >= 0) c.getString(nameIdx) else null
+                    val name = rawName?.takeIf { Paths.isSafeEntryName(it) } ?: Paths.name(path)
                     val isDir = mimeIdx >= 0 && c.getString(mimeIdx) == Document.MIME_TYPE_DIR
                     val size = if (!isDir && sizeIdx >= 0 && !c.isNull(sizeIdx)) c.getLong(sizeIdx) else -1L
                     val modified = if (modIdx >= 0 && !c.isNull(modIdx)) c.getLong(modIdx) else 0L

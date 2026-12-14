@@ -87,4 +87,7 @@ object Paths {
 
     /** A file name a person typed: no separators, not "." or "..". */
     fun isValidName(name: String) = name.isNotBlank() && '/' !in name && '\u0000' !in name && name != "." && name != ".."
+
+    /** A file name from a remote share or document provider: also rejects backslashes. */
+    fun isSafeEntryName(name: String) = isValidName(name) && '\\' !in name
 }

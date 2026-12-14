@@ -3,6 +3,7 @@ package com.rootfiles.app.ops
 import com.rootfiles.app.fs.DeviceFs
 import com.rootfiles.app.fs.ArchiveFs
 import com.rootfiles.app.fs.FileEntry
+import com.rootfiles.app.fs.FileSystem
 import com.rootfiles.app.fs.Fs
 import com.rootfiles.app.fs.PasswordRequired
 import com.rootfiles.app.fs.Paths
@@ -87,12 +88,23 @@ object Transfer {
     }
 
     /** Returns true when everything under [source] arrived. */
+    internal fun targetPath(destDir: String, name: String): String {
+        val valid = if (Paths.isSmb(destDir) || Paths.isSaf(destDir)) Paths.isSafeEntryName(name) else Paths.isValidName(name)
+        if (!valid) throw IOException("Invalid file name: $name")
+        return Paths.child(destDir, name)
+    }
+
+    internal fun prepareDir(to: FileSystem, target: String, merging: Boolean, existingLink: Boolean) {
+        if (existingLink) to.delete(target)
+        if (!merging) to.mkdir(target)
+    }
+
     private fun one(job: Job, source: FileEntry, destDir: String, move: Boolean, depth: Int): Boolean {
         job.check()
         if (depth > MAX_DEPTH) throw IOException("Folders are nested too deeply")
         val from = Fs.of(source.path)
         val to = Fs.of(destDir)
-        var target = Paths.child(destDir, source.name)
+        var target = targetPath(destDir, source.name)
         if (target == source.path) {
             if (move) return true
             target = Paths.child(destDir, freeName(destDir, source.name, source.isDir))
@@ -152,7 +164,7 @@ object Transfer {
         }
 
         if (source.isDir) {
-            if (!merging) to.mkdir(target)
+            prepareDir(to, target, merging, existing?.isLink == true)
             var complete = true
             for (child in from.list(source.path)) {
                 try {
@@ -172,7 +184,7 @@ object Transfer {
             return complete
         }
 
-        write(job, source, target, existing != null)
+        write(job, source, target, existing != null, existing?.isLink == true)
         if (move) from.delete(source.path)
         job.doneItems++
         return true
@@ -187,13 +199,14 @@ object Transfer {
      * Writes into a temporary file first, so a failed or cancelled copy never damages a file
      * that was already there.
      */
-    private fun write(job: Job, source: FileEntry, target: String, replacing: Boolean) {
+    private fun write(job: Job, source: FileEntry, target: String, replacing: Boolean, existingLink: Boolean = false) {
         val from = Fs.of(source.path)
         val to = Fs.of(target)
         val part = target + PART
+        if (to.stat(part)?.isLink == true) throw IOException("Refusing to write through a link")
         try {
             from.read(source.path).use { input -> to.write(part).use { job.pump(input, it) } }
-            if (replacing && Paths.isLocal(target) && DeviceFs.usesShell(target)) {
+            if (replacing && !existingLink && Paths.isLocal(target) && DeviceFs.usesShell(target)) {
                 // keeps the owner and permissions of the file being replaced
                 try {
                     Root.check("cat ${quote(part)} > ${quote(target)}")
@@ -266,6 +279,7 @@ object Transfer {
             if (sources.any { it.path == target }) throw IOException("An archive can't be packed into itself")
             sources.forEach { measure(job, it, 0) }
             val part = target + PART
+            if (to.stat(part)?.isLink == true) throw IOException("Refusing to write through a link")
             var done = false
             try {
                 to.write(part).use { raw ->

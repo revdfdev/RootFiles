@@ -297,6 +297,7 @@ class TextEditorActivity : PageActivity() {
             try {
                 val fs = Fs.of(target)
                 val backup = "$target.bak"
+                if (fs.stat(backup)?.isLink == true) throw IOException("Refusing to write backup through a link")
                 fs.read(target).use { from -> fs.write(backup).use { from.copyTo(it) } }
                 // keeps the file's owner and permissions; through root it is swapped in whole
                 try {
