@@ -33,28 +33,38 @@ enum class ArchiveKind(private val endings: List<String>) {
 
         fun openTar(name: String, raw: InputStream, maxBytes: Long = Long.MAX_VALUE): TarArchiveInputStream {
             val lower = name.lowercase()
-            val buffered = raw.buffered()
-            val plain: InputStream = when {
-                lower.endsWith("gz") -> GzipCompressorInputStream(buffered, true)
-                lower.endsWith("bz2") -> BZip2CompressorInputStream(buffered, true)
-                lower.endsWith("xz") -> XZCompressorInputStream(buffered, true, MAX_MEMORY_LIMIT_KB)
-                lower.endsWith("zst") -> io.airlift.compress.zstd.ZstdInputStream(buffered)
-                else -> buffered
+            return try {
+                val buffered = raw.buffered()
+                val plain: InputStream = when {
+                    lower.endsWith("gz") -> GzipCompressorInputStream(buffered, true)
+                    lower.endsWith("bz2") -> BZip2CompressorInputStream(buffered, true)
+                    lower.endsWith("xz") -> XZCompressorInputStream(buffered, true, MAX_MEMORY_LIMIT_KB)
+                    lower.endsWith("zst") -> io.airlift.compress.zstd.ZstdInputStream(buffered)
+                    else -> buffered
+                }
+                val limited = if (maxBytes < Long.MAX_VALUE) com.rootfiles.app.fs.ArchiveFs.bounded(plain, maxBytes) else plain
+                TarArchiveInputStream(limited)
+            } catch (t: Throwable) {
+                try { raw.close() } catch (_: Throwable) {}
+                throw t
             }
-            val limited = if (maxBytes < Long.MAX_VALUE) com.rootfiles.app.fs.ArchiveFs.bounded(plain, maxBytes) else plain
-            return TarArchiveInputStream(limited)
         }
 
         fun openSingle(name: String, raw: InputStream): InputStream {
             val lower = name.lowercase()
-            val buffered = raw.buffered()
-            return when {
-                lower.endsWith(".gz") -> GzipCompressorInputStream(buffered, true)
-                lower.endsWith(".bz2") -> BZip2CompressorInputStream(buffered, true)
-                lower.endsWith(".xz") -> XZCompressorInputStream(buffered, true, MAX_MEMORY_LIMIT_KB)
-                lower.endsWith(".zst") -> io.airlift.compress.zstd.ZstdInputStream(buffered)
-                lower.endsWith(".lz4") -> FramedLZ4CompressorInputStream(buffered, true)
-                else -> buffered
+            return try {
+                val buffered = raw.buffered()
+                when {
+                    lower.endsWith(".gz") -> GzipCompressorInputStream(buffered, true)
+                    lower.endsWith(".bz2") -> BZip2CompressorInputStream(buffered, true)
+                    lower.endsWith(".xz") -> XZCompressorInputStream(buffered, true, MAX_MEMORY_LIMIT_KB)
+                    lower.endsWith(".zst") -> io.airlift.compress.zstd.ZstdInputStream(buffered)
+                    lower.endsWith(".lz4") -> FramedLZ4CompressorInputStream(buffered, true)
+                    else -> buffered
+                }
+            } catch (t: Throwable) {
+                try { raw.close() } catch (_: Throwable) {}
+                throw t
             }
         }
     }

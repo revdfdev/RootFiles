@@ -1040,4 +1040,22 @@ class LogicTest {
 
         dir.deleteRecursively()
     }
+
+    @Test fun reviewP2FixesHold() {
+        // B6: oversized or unknown-size remote thumbnails are skipped
+        assertFalse(com.rootfiles.app.ui.Icons.shouldLoadRemoteThumb(100L * 1024 * 1024))
+        assertFalse(com.rootfiles.app.ui.Icons.shouldLoadRemoteThumb(-1L))
+        assertTrue(com.rootfiles.app.ui.Icons.shouldLoadRemoteThumb(1024L))
+
+        // B9: openSingle closes raw stream if compressor header fails in constructor
+        var closed = false
+        val badGzip = object : java.io.ByteArrayInputStream(byteArrayOf(0x00, 0x00, 0x00, 0x00)) {
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }
+        assertTrue(runCatching { ArchiveKind.openSingle("bad.gz", badGzip) }.isFailure)
+        assertTrue("raw stream should be closed on openSingle failure", closed)
+    }
 }

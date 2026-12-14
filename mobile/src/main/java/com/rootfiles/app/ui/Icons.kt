@@ -54,6 +54,7 @@ object Icons {
     private val cache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8 / 1024).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
     }
+    private val failed = LruCache<String, Boolean>(512)
     private val loaders = Executors.newFixedThreadPool(2)
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
@@ -90,17 +91,23 @@ object Icons {
             return
         }
         view.setImageResource(type.icon)
-        if (!wants) return
+        if (!wants || failed.get(key) != null) return
         val app = view.context.applicationContext
         loaders.execute {
             if (view.tag != key) return@execute
-            val bitmap = load(app, entry.path, type, size) ?: return@execute
+            val bitmap = load(app, entry, type, size)
+            if (bitmap == null) {
+                failed.put(key, true)
+                return@execute
+            }
             cache.put(key, bitmap)
             main.post { if (view.tag == key) view.setImageBitmap(bitmap) }
         }
     }
 
     private const val MAX_THUMB_SOURCE_BYTES = 64L * 1024 * 1024
+
+    internal fun shouldLoadRemoteThumb(size: Long): Boolean = size in 0..MAX_THUMB_SOURCE_BYTES
 
     internal fun withTempFile(dir: File, suffix: String, block: (File) -> Bitmap?): Bitmap? {
         dir.mkdirs()
@@ -112,11 +119,12 @@ object Icons {
         }
     }
 
-    private fun load(context: Context, path: String, type: FileType, size: Int): Bitmap? = try {
+    private fun load(context: Context, entry: FileEntry, type: FileType, size: Int): Bitmap? = try {
+        val path = entry.path
         val file = File(path)
         if (file.canRead()) {
             decodeFile(context, file, type, size)
-        } else if (Root.granted && DeviceFs.usesShell(path)) {
+        } else if (Root.granted && DeviceFs.usesShell(path) && shouldLoadRemoteThumb(entry.size)) {
             val dot = path.lastIndexOf('.')
             val suffix = if (dot > path.lastIndexOf('/')) path.substring(dot) else ".tmp"
             withTempFile(File(context.cacheDir, "thumbs"), suffix) { temp ->

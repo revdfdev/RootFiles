@@ -312,9 +312,10 @@ class FileActions(private val activity: MainActivity) {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
 
+        val body = Dialogs.column(activity, field, formatLabel, formatSpinner, levelLabel, levelSpinner, passField)
         Dialogs.builder(activity)
             .setTitle("Create archive")
-            .setView(Dialogs.column(activity, field, formatLabel, formatSpinner, levelLabel, levelSpinner, passField))
+            .setView(android.widget.ScrollView(activity).apply { addView(body) })
             .setPositiveButton("Compress") { _, _ ->
                 val kind = kinds[formatSpinner.selectedItemPosition]
                 val level = levels[levelSpinner.selectedItemPosition]

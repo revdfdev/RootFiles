@@ -107,7 +107,7 @@ object ArchiveFs : FileSystem {
                 } catch (_: org.apache.commons.compress.PasswordRequiredException) {
                     throw PasswordRequired(archive)
                 }
-                ArchiveKind.ARJ -> ArjArchiveInputStream(file.inputStream().buffered()).use { arj ->
+                ArchiveKind.ARJ -> openArj(file).use { arj ->
                     val buf = ByteArray(BLOCK)
                     while (true) {
                         val e = arj.nextEntry ?: break
@@ -189,13 +189,66 @@ object ArchiveFs : FileSystem {
         if (Paths.isLocal(path) && direct.canRead()) return direct
         val dir = File(App.instance.cacheDir, "archives").apply { mkdirs() }
         val entry = Fs.of(path).stat(path) ?: throw FileNotFoundException(path)
-        val copy = File(dir, "${(path + entry.modified + entry.size).hashCode()}-${Paths.name(path)}")
-        if (!copy.exists()) {
-            val part = File(dir, copy.name + ".part")
-            Fs.of(path).read(path).use { input -> part.outputStream().use { input.copyTo(it) } }
-            part.renameTo(copy)
-        }
+        val prefix = "${(Paths.parent(path).orEmpty() + entry.modified + entry.size).hashCode()}-"
+        val copy = copyRemoteFile(path, File(dir, prefix + Paths.name(path)))
+        copySplitSiblings(path, dir, prefix)
+        pruneArchiveFiles(dir, copy)
         return copy
+    }
+
+    private fun copyRemoteFile(remotePath: String, dest: File): File {
+        if (!dest.exists()) {
+            val part = File(dest.parentFile, dest.name + ".part")
+            try {
+                Fs.of(remotePath).read(remotePath).use { input -> part.outputStream().use { input.copyTo(it) } }
+                if (!part.renameTo(dest)) throw IOException("Could not cache ${Paths.name(remotePath)}")
+            } finally {
+                part.delete()
+            }
+        }
+        return dest
+    }
+
+    private fun copySplitSiblings(firstPath: String, dir: File, prefix: String) {
+        val parent = Paths.parent(firstPath) ?: return
+        val name = Paths.name(firstPath)
+        val fs = Fs.of(firstPath)
+        val numMatch = Regex("^(.+\\.(?:7z|zip))\\.001$", RegexOption.IGNORE_CASE).matchEntire(name)
+        if (numMatch != null) {
+            val base = numMatch.groupValues[1]
+            var n = 2
+            while (true) {
+                val sibName = "$base.${n.toString().padStart(3, '0')}"
+                val sibPath = Paths.child(parent, sibName)
+                if (fs.stat(sibPath) == null) break
+                copyRemoteFile(sibPath, File(dir, prefix + sibName))
+                n++
+            }
+            return
+        }
+        val rarMatch = Regex("^(.+\\.part)(0*1)(\\.rar)$", RegexOption.IGNORE_CASE).matchEntire(name)
+        if (rarMatch != null) {
+            val pfx = rarMatch.groupValues[1]
+            val width = rarMatch.groupValues[2].length
+            val sfx = rarMatch.groupValues[3]
+            var n = 2
+            while (true) {
+                val sibName = "$pfx${n.toString().padStart(width, '0')}$sfx"
+                val sibPath = Paths.child(parent, sibName)
+                if (fs.stat(sibPath) == null) break
+                copyRemoteFile(sibPath, File(dir, prefix + sibName))
+                n++
+            }
+        }
+    }
+
+    private fun pruneArchiveFiles(dir: File, keep: File) {
+        val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") } ?: return
+        if (files.size <= MAX_CACHED_INDEXES) return
+        files.filter { it.absolutePath != keep.absolutePath }
+            .sortedBy { it.lastModified() }
+            .take(files.size - MAX_CACHED_INDEXES)
+            .forEach { it.delete() }
     }
 
     private fun index(archive: String): Index {
@@ -240,7 +293,7 @@ object ArchiveFs : FileSystem {
                 ArchiveKind.RAR, ArchiveKind.LIBARCHIVE -> libarchive(archive, file) { name, isDir, size, modified, _ ->
                     add(name, isDir, size, modified)
                 }
-                ArchiveKind.ARJ -> ArjArchiveInputStream(file.inputStream().buffered()).use { arj ->
+                ArchiveKind.ARJ -> openArj(file).use { arj ->
                     while (true) {
                         val e = arj.nextEntry ?: break
                         add(e.name, e.isDirectory, e.size, e.lastModifiedDate.time)
@@ -264,14 +317,35 @@ object ArchiveFs : FileSystem {
 
     private fun passwordFor(archive: String): CharArray? = synchronized(passwords) { passwords[archive]?.copyOf() }
 
+    private fun openArj(file: File): ArjArchiveInputStream {
+        val raw = file.inputStream().buffered()
+        return try {
+            ArjArchiveInputStream(raw)
+        } catch (t: Throwable) {
+            try { raw.close() } catch (_: Throwable) {}
+            throw t
+        }
+    }
+
     private fun zip(archive: String, file: File): ZipFile {
         val parts = splitParts(file)
         val openFile = if (parts.size > 1) {
             val dir = File(App.instance.cacheDir, "archives").apply { mkdirs() }
-            val merged = File(dir, "split-${file.name}-${file.lastModified()}.zip")
-            if (!merged.exists()) {
-                merged.outputStream().buffered().use { out ->
-                    parts.forEach { p -> p.inputStream().use { it.copyTo(out) } }
+            val stamp = parts.joinToString(":") { "${it.length()}:${it.lastModified()}" }
+            val merged = File(dir, "split-${(archive + stamp).hashCode()}.zip")
+            withArchiveLock(merged.path) {
+                if (!merged.exists()) {
+                    val budget = SpaceBudget(allocatableBytes())
+                    val part = File(dir, merged.name + ".part")
+                    try {
+                        budget.wrap(part.outputStream().buffered()).use { out ->
+                            parts.forEach { p -> p.inputStream().use { it.copyTo(out) } }
+                        }
+                        if (!part.renameTo(merged)) throw IOException("Could not prepare split archive")
+                    } finally {
+                        part.delete()
+                    }
+                    pruneArchiveFiles(dir, merged)
                 }
             }
             merged
@@ -327,12 +401,17 @@ object ArchiveFs : FileSystem {
             when (ArchiveKind.of(archive)) {
                 ArchiveKind.ZIP -> {
                     val zip = zip(archive, file)
-                    val header = zip.fileHeaders.firstOrNull { safeName(it.fileName) == inner } ?: missing()
-                    val pass = passwordFor(archive)
-                    val hasPass = pass != null
-                    pass?.fill('\u0000')
-                    if (header.isEncrypted && !hasPass) throw PasswordRequired(archive)
-                    closing(bounded(zip.getInputStream(header), allocatableBytes())) { zip.close() }
+                    try {
+                        val header = zip.fileHeaders.firstOrNull { safeName(it.fileName) == inner } ?: missing()
+                        val pass = passwordFor(archive)
+                        val hasPass = pass != null
+                        pass?.fill('\u0000')
+                        if (header.isEncrypted && !hasPass) throw PasswordRequired(archive)
+                        closing(bounded(zip.getInputStream(header), allocatableBytes())) { zip.close() }
+                    } catch (t: Throwable) {
+                        try { zip.close() } catch (_: Throwable) {}
+                        throw t
+                    }
                 }
                 ArchiveKind.TAR, ArchiveKind.SEVEN_Z, ArchiveKind.RAR, ArchiveKind.LIBARCHIVE, ArchiveKind.ARJ ->
                     (unpacked(archive)[inner] ?: missing()).inputStream()
@@ -375,7 +454,7 @@ object ArchiveFs : FileSystem {
                     if (!isDir) target(name)?.let { if (!complete) sink(it).use(copy) }
                 }
             } else if (kind == ArchiveKind.ARJ) {
-                ArjArchiveInputStream(index.file.inputStream().buffered()).use { arj ->
+                openArj(index.file).use { arj ->
                     while (true) {
                         val entry = arj.nextEntry ?: break
                         if (entry.isDirectory) continue
@@ -564,8 +643,15 @@ object ArchiveFs : FileSystem {
 
     override fun write(path: String): OutputStream {
         val (archive, zipFile, inner) = editableZip(path)
-        val temp = java.nio.file.Files.createTempFile("rfzip", ".part").toFile()
-        val raw = temp.outputStream()
+        val temp: File
+        val raw: OutputStream
+        try {
+            temp = java.nio.file.Files.createTempFile("rfzip", ".part").toFile()
+            raw = temp.outputStream()
+        } catch (t: Throwable) {
+            try { zipFile.close() } catch (_: Throwable) {}
+            throw t
+        }
         return object : FilterOutputStream(raw) {
             private var closed = false
             override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)

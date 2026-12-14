@@ -535,7 +535,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             }
             if (tab != null) browseMenu(toolbar.menu, tab)
         }
-        val browsing = tab != null && tab.kind != TabKind.SEARCH && !Paths.isArchive(tab.path)
+        val editableArchive = tab != null && Paths.isArchive(tab.path) && ArchiveFs.isEditableZip(Paths.splitArchive(tab.path).first)
+        val browsing = tab != null && tab.kind != TabKind.SEARCH && (!Paths.isArchive(tab.path) || editableArchive)
         val clipboard = Session.clipboard
         views.pasteGroup.isVisible = clipboard != null && !selecting && !picking
         views.pasteLabel.text = clipboard?.action?.label
@@ -746,7 +747,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     private fun showNew(tabsOnly: Boolean = false) {
         val tab = Session.tab ?: return
         val choices = ArrayList<Dialogs.Choice>()
-        if (!tabsOnly && tab.kind != TabKind.SEARCH && !Paths.isArchive(tab.path)) {
+        val editableArchive = Paths.isArchive(tab.path) && ArchiveFs.isEditableZip(Paths.splitArchive(tab.path).first)
+        if (!tabsOnly && tab.kind != TabKind.SEARCH && (!Paths.isArchive(tab.path) || editableArchive)) {
             choices.add(Dialogs.Choice("New folder", R.drawable.ft_folder) { actions.create(tab.path, folder = true) })
             choices.add(Dialogs.Choice("New file", R.drawable.ic_file) { actions.create(tab.path, folder = false) })
         }
