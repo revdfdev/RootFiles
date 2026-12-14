@@ -7,7 +7,10 @@ import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
 import me.zhanghai.android.libarchive.Archive
 import me.zhanghai.android.libarchive.ArchiveEntry
+import me.zhanghai.android.libarchive.ArchiveException
+import org.apache.commons.compress.archivers.arj.ArjArchiveInputStream
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FilterInputStream
@@ -16,6 +19,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.nio.charset.Charset
 
 /** Thrown when an archive needs a password, or the one given is wrong. */
 class PasswordRequired(val archive: String) : IOException("This archive is locked")
@@ -31,6 +35,7 @@ object ArchiveFs : FileSystem {
 
     private val cache = lruMap<String, Index>(MAX_CACHED_INDEXES)
     private val passwords = lruMap<String, CharArray>(MAX_CACHED_PASSWORDS) { it.fill('\u0000') }
+    private val charsets = lruMap<String, String>(MAX_CACHED_INDEXES)
 
     internal fun <K, V> lruMap(limit: Int, onEvict: (V) -> Unit = {}): MutableMap<K, V> =
         object : LinkedHashMap<K, V>(limit, 0.75f, true) {
@@ -46,6 +51,105 @@ object ArchiveFs : FileSystem {
         if (dirs.size <= maxDirs) return
         val victims = dirs.filter { it.absolutePath != keep.absolutePath }.sortedBy { it.lastModified() }
         for (dir in victims.take(dirs.size - maxDirs)) dir.deleteRecursively()
+    }
+
+    fun setCharset(archive: String, charsetName: String) {
+        synchronized(charsets) { charsets[archive] = charsetName }
+        synchronized(cache) { cache.remove(archive) }
+    }
+
+    fun test(archive: String): String? {
+        val file = localCopy(archive)
+        var currentEntry = Paths.name(archive)
+        return try {
+            when (ArchiveKind.of(archive)) {
+                ArchiveKind.ZIP -> zip(archive, file).use { zip ->
+                    val buf = ByteArray(BLOCK)
+                    for (h in zip.fileHeaders) {
+                        currentEntry = h.fileName
+                        if (h.isDirectory) continue
+                        zip.getInputStream(h).use { input ->
+                            while (input.read(buf) >= 0) { /* verify CRC / decrypt */ }
+                        }
+                    }
+                }
+                ArchiveKind.TAR -> ArchiveKind.openTar(archive, file.inputStream(), MAX_TAR_LIST_BYTES).use { tar ->
+                    val buf = ByteArray(BLOCK)
+                    while (true) {
+                        val e = tar.nextEntry ?: break
+                        currentEntry = e.name
+                        if (!e.isDirectory) while (tar.read(buf) >= 0) { /* verify */ }
+                    }
+                }
+                ArchiveKind.SEVEN_Z -> sevenZ(archive, file).use { seven ->
+                    val buf = ByteArray(BLOCK)
+                    while (true) {
+                        val e = seven.nextEntry ?: break
+                        currentEntry = e.name
+                        if (!e.isDirectory) while (seven.read(buf) >= 0) { /* verify */ }
+                    }
+                }
+                ArchiveKind.ARJ -> ArjArchiveInputStream(file.inputStream().buffered()).use { arj ->
+                    val buf = ByteArray(BLOCK)
+                    while (true) {
+                        val e = arj.nextEntry ?: break
+                        currentEntry = e.name
+                        if (!e.isDirectory) while (arj.read(buf) >= 0) { /* verify */ }
+                    }
+                }
+                ArchiveKind.SINGLE -> {
+                    currentEntry = ArchiveKind.baseName(file.name)
+                    ArchiveKind.openSingle(file.name, file.inputStream()).use { input ->
+                        val buf = ByteArray(BLOCK)
+                        while (input.read(buf) >= 0) { /* verify */ }
+                    }
+                }
+                ArchiveKind.RAR, ArchiveKind.LIBARCHIVE -> libarchive(archive, file) { name, isDir, _, _, copy ->
+                    currentEntry = name
+                    if (!isDir) copy(OutputStream.nullOutputStream())
+                }
+                null -> throw IOException("This type of archive is not supported")
+            }
+            null
+        } catch (e: PasswordRequired) {
+            throw e
+        } catch (_: Exception) {
+            currentEntry
+        }
+    }
+
+    internal fun splitParts(file: File): List<File> {
+        val parent = file.parentFile ?: return listOf(file)
+        val name = file.name
+        val numMatch = Regex("^(.+\\.(?:7z|zip))\\.001$", RegexOption.IGNORE_CASE).matchEntire(name)
+        if (numMatch != null) {
+            val base = numMatch.groupValues[1]
+            val parts = mutableListOf<File>()
+            var n = 1
+            while (true) {
+                val next = File(parent, "$base.${n.toString().padStart(3, '0')}")
+                if (!next.isFile) break
+                parts.add(next)
+                n++
+            }
+            return if (parts.isEmpty()) listOf(file) else parts
+        }
+        val rarMatch = Regex("^(.+\\.part)(0*1)(\\.rar)$", RegexOption.IGNORE_CASE).matchEntire(name)
+        if (rarMatch != null) {
+            val prefix = rarMatch.groupValues[1]
+            val width = rarMatch.groupValues[2].length
+            val suffix = rarMatch.groupValues[3]
+            val parts = mutableListOf<File>()
+            var n = 1
+            while (true) {
+                val next = File(parent, "$prefix${n.toString().padStart(width, '0')}$suffix")
+                if (!next.isFile) break
+                parts.add(next)
+                n++
+            }
+            return if (parts.isEmpty()) listOf(file) else parts
+        }
+        return listOf(file)
     }
 
     fun setPassword(archive: String, password: String) {
@@ -109,7 +213,16 @@ object ArchiveFs : FileSystem {
                         add(it.name, it.isDirectory, it.size, if (it.hasLastModifiedDate) it.lastModifiedDate.time else 0)
                     }
                 }
-                ArchiveKind.RAR -> rar(file) { name, isDir, size, modified, _ -> add(name, isDir, size, modified) }
+                ArchiveKind.RAR, ArchiveKind.LIBARCHIVE -> libarchive(archive, file) { name, isDir, size, modified, _ ->
+                    add(name, isDir, size, modified)
+                }
+                ArchiveKind.ARJ -> ArjArchiveInputStream(file.inputStream().buffered()).use { arj ->
+                    while (true) {
+                        val e = arj.nextEntry ?: break
+                        add(e.name, e.isDirectory, e.size, e.lastModifiedDate.time)
+                    }
+                }
+                ArchiveKind.SINGLE -> add(ArchiveKind.baseName(file.name), false, -1L, file.lastModified())
                 null -> throw IOException("This type of archive is not supported")
             }
         } catch (e: ZipException) {
@@ -127,11 +240,36 @@ object ArchiveFs : FileSystem {
 
     private fun passwordFor(archive: String): CharArray? = synchronized(passwords) { passwords[archive]?.copyOf() }
 
-    private fun zip(archive: String, file: File) = ZipFile(file).apply { passwordFor(archive)?.let { setPassword(it) } }
+    private fun zip(archive: String, file: File): ZipFile {
+        val parts = splitParts(file)
+        val openFile = if (parts.size > 1) {
+            val dir = File(App.instance.cacheDir, "archives").apply { mkdirs() }
+            val merged = File(dir, "split-${file.name}-${file.lastModified()}.zip")
+            if (!merged.exists()) {
+                merged.outputStream().buffered().use { out ->
+                    parts.forEach { p -> p.inputStream().use { it.copyTo(out) } }
+                }
+            }
+            merged
+        } else {
+            file
+        }
+        return ZipFile(openFile).apply {
+            synchronized(charsets) { charsets[archive] }?.let { charset = Charset.forName(it) }
+            passwordFor(archive)?.let { setPassword(it) }
+        }
+    }
 
     private fun sevenZ(archive: String, file: File): SevenZFile = try {
+        val parts = splitParts(file)
         SevenZFile.builder()
-            .setFile(file)
+            .apply {
+                if (parts.size > 1) {
+                    setSeekableByteChannel(MultiReadOnlySeekableByteChannel.forFiles(*parts.toTypedArray()))
+                } else {
+                    setFile(file)
+                }
+            }
             .setMaxMemoryLimitKb(ArchiveKind.MAX_MEMORY_LIMIT_KB)
             .apply { passwordFor(archive)?.let { setPassword(it) } }
             .get()
@@ -169,7 +307,9 @@ object ArchiveFs : FileSystem {
                     if (header.isEncrypted && passwordFor(archive) == null) throw PasswordRequired(archive)
                     closing(bounded(zip.getInputStream(header), allocatableBytes())) { zip.close() }
                 }
-                ArchiveKind.TAR, ArchiveKind.SEVEN_Z, ArchiveKind.RAR -> (unpacked(archive)[inner] ?: missing()).inputStream()
+                ArchiveKind.TAR, ArchiveKind.SEVEN_Z, ArchiveKind.RAR, ArchiveKind.LIBARCHIVE, ArchiveKind.ARJ ->
+                    (unpacked(archive)[inner] ?: missing()).inputStream()
+                ArchiveKind.SINGLE -> ArchiveKind.openSingle(file.name, file.inputStream())
                 null -> missing()
             }
         } catch (e: ZipException) {
@@ -202,11 +342,28 @@ object ArchiveFs : FileSystem {
         val budget = SpaceBudget(allocatableBytes())
         fun sink(file: File) = budget.wrap(file.outputStream())
         try {
-            if (ArchiveKind.of(archive) == ArchiveKind.RAR) {
-                rar(index.file) { name, isDir, _, _, copy ->
+            val kind = ArchiveKind.of(archive)
+            if (kind == ArchiveKind.RAR || kind == ArchiveKind.LIBARCHIVE) {
+                libarchive(archive, index.file) { name, isDir, _, _, copy ->
                     if (!isDir) target(name)?.let { if (!complete) sink(it).use(copy) }
                 }
-            } else if (ArchiveKind.of(archive) == ArchiveKind.TAR) {
+            } else if (kind == ArchiveKind.ARJ) {
+                ArjArchiveInputStream(index.file.inputStream().buffered()).use { arj ->
+                    while (true) {
+                        val entry = arj.nextEntry ?: break
+                        if (entry.isDirectory) continue
+                        val file = target(entry.name) ?: continue
+                        if (!complete) sink(file).use { arj.copyTo(it) }
+                    }
+                }
+            } else if (kind == ArchiveKind.SINGLE) {
+                val file = target(ArchiveKind.baseName(index.file.name))
+                if (file != null && !complete) {
+                    ArchiveKind.openSingle(index.file.name, index.file.inputStream()).use { input ->
+                        sink(file).use { input.copyTo(it) }
+                    }
+                }
+            } else if (kind == ArchiveKind.TAR) {
                 ArchiveKind.openTar(archive, index.file.inputStream()).use { tar ->
                     while (true) {
                         val entry = tar.nextEntry ?: break
@@ -252,38 +409,67 @@ object ArchiveFs : FileSystem {
      * Reads a rar from start to end with libarchive. [each] gets every entry and may call the
      * last argument, before returning, to write out the entry's contents.
      */
-    private fun rar(file: File, each: (String, Boolean, Long, Long, (OutputStream) -> Unit) -> Unit) {
+    private fun libarchive(
+        archive: String,
+        file: File,
+        each: (String, Boolean, Long, Long, (OutputStream) -> Unit) -> Unit,
+    ) {
         val reader = Archive.readNew()
+        val pass = passwordFor(archive)
         try {
             Archive.setCharset(reader, "UTF-8".toByteArray())
             Archive.readSupportFilterAll(reader)
-            Archive.readSupportFormatRar(reader)
-            Archive.readSupportFormatRar5(reader)
-            Archive.readOpenFileName(reader, file.path.toByteArray(), BLOCK.toLong())
+            Archive.readSupportFormatAll(reader)
+            if (pass != null) {
+                Archive.readAddPassphrase(reader, String(pass).toByteArray(Charsets.UTF_8))
+            }
+            val parts = splitParts(file)
+            if (parts.size > 1) {
+                Archive.readOpenFileNames(reader, parts.map { it.path.toByteArray() }.toTypedArray(), BLOCK.toLong())
+            } else {
+                Archive.readOpenFileName(reader, file.path.toByteArray(), BLOCK.toLong())
+            }
             val buffer = ByteBuffer.allocateDirect(BLOCK)
             val bytes = ByteArray(BLOCK)
             while (true) {
-                val entry = Archive.readNextHeader(reader)
+                val entry = try {
+                    Archive.readNextHeader(reader)
+                } catch (e: ArchiveException) {
+                    if (isPasswordError(e)) throw PasswordRequired(archive)
+                    throw e
+                }
                 if (entry == 0L) break
-                if (ArchiveEntry.isEncrypted(entry)) throw IOException("Password-protected RAR files can't be opened")
+                val encrypted = ArchiveEntry.isEncrypted(entry)
+                if (encrypted && pass == null) throw PasswordRequired(archive)
                 val name = ArchiveEntry.pathnameUtf8(entry)
                     ?: ArchiveEntry.pathname(entry)?.toString(Charsets.UTF_8) ?: continue
                 val size = if (ArchiveEntry.sizeIsSet(entry)) ArchiveEntry.size(entry) else 0
                 each(name, ArchiveEntry.filetype(entry) == ArchiveEntry.AE_IFDIR, size, ArchiveEntry.mtime(entry) * 1000) { out ->
-                    while (true) {
-                        buffer.clear()
-                        Archive.readData(reader, buffer)
-                        buffer.flip()
-                        val count = buffer.remaining()
-                        if (count == 0) break
-                        buffer.get(bytes, 0, count)
-                        out.write(bytes, 0, count)
+                    try {
+                        while (true) {
+                            buffer.clear()
+                            Archive.readData(reader, buffer)
+                            buffer.flip()
+                            val count = buffer.remaining()
+                            if (count == 0) break
+                            buffer.get(bytes, 0, count)
+                            out.write(bytes, 0, count)
+                        }
+                    } catch (e: ArchiveException) {
+                        if (encrypted || isPasswordError(e)) throw PasswordRequired(archive)
+                        throw e
                     }
                 }
             }
         } finally {
+            pass?.fill('\u0000')
             Archive.readFree(reader)
         }
+    }
+
+    private fun isPasswordError(e: ArchiveException): Boolean {
+        val msg = e.message?.lowercase().orEmpty()
+        return "passphrase" in msg || "password" in msg || "encrypted" in msg
     }
 
     private fun closing(input: InputStream, then: () -> Unit): InputStream = object : FilterInputStream(input) {

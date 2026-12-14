@@ -580,6 +580,22 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 run()
                 true
             }
+        if (Paths.isArchive(tab.path) &&
+            ArchiveKind.of(Paths.splitArchive(tab.path).first) == ArchiveKind.ZIP
+        ) {
+            item("Filename encoding") {
+                val archive = Paths.splitArchive(tab.path).first
+                val encodings = arrayOf("UTF-8", "CP437", "GBK", "Shift_JIS", "Windows-1251", "ISO-8859-1")
+                Dialogs.builder(this)
+                    .setTitle("Filename encoding")
+                    .setItems(encodings) { _, which ->
+                        ArchiveFs.setCharset(archive, encodings[which])
+                        load(tab)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
         val view = menu.addSubMenu("Show as")
         ViewMode.entries.forEach { mode ->
             view.add(2, Menu.NONE, Menu.NONE, mode.label).setOnMenuItemClickListener {

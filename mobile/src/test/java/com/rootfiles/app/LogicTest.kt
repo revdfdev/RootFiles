@@ -915,4 +915,55 @@ class LogicTest {
 
         dir.deleteRecursively()
     }
+
+    @Test fun archiveReadingFormatsEncodingTestAndSplit() {
+        // R11: format detection
+        for (ext in listOf("a.iso", "a.cab", "a.cpio", "a.deb", "a.rpm", "a.lzh", "a.zipx")) {
+            assertEquals(ext, ArchiveKind.LIBARCHIVE, ArchiveKind.of(ext))
+        }
+        assertEquals(ArchiveKind.ARJ, ArchiveKind.of("a.arj"))
+        for (ext in listOf("a.gz", "a.bz2", "a.xz", "a.zst", "a.lz4")) {
+            assertEquals(ext, ArchiveKind.SINGLE, ArchiveKind.of(ext))
+        }
+
+        val dir = Files.createTempDirectory("arc4").toFile()
+
+        // R12: zip filename encoding (CP437 / Shift-JIS)
+        val sjisName = "テスト.txt"
+        val sjisZip = File(dir, "sjis.zip")
+        java.util.zip.ZipOutputStream(sjisZip.outputStream(), java.nio.charset.Charset.forName("Shift_JIS")).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry(sjisName))
+            zos.write("hello".toByteArray())
+            zos.closeEntry()
+        }
+        ArchiveFs.setCharset(sjisZip.path, "Shift_JIS")
+        assertEquals(listOf(sjisName), ArchiveFs.list(Paths.archiveRoot(sjisZip.path)).map { it.name })
+
+        // R13: test archive OK vs corrupt entry name
+        val goodZip = File(dir, "good.zip")
+        java.util.zip.ZipOutputStream(goodZip.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("ok.txt"))
+            zos.write("valid data".toByteArray())
+            zos.closeEntry()
+        }
+        assertNull(ArchiveFs.test(goodZip.path))
+
+        val badZip = File(dir, "bad.zip").apply { writeBytes(goodZip.readBytes()) }
+        val bytes = badZip.readBytes()
+        // corrupt a byte inside the compressed payload
+        bytes[bytes.size / 3] = (bytes[bytes.size / 3].toInt() xor 0xFF).toByte()
+        badZip.writeBytes(bytes)
+        assertEquals("ok.txt", ArchiveFs.test(badZip.path))
+
+        // R15: split parts discovery
+        val p1 = File(dir, "set.7z.001").apply { writeText("1") }
+        val p2 = File(dir, "set.7z.002").apply { writeText("2") }
+        assertEquals(listOf(p1, p2), ArchiveFs.splitParts(p1))
+
+        val r1 = File(dir, "arc.part1.rar").apply { writeText("1") }
+        val r2 = File(dir, "arc.part2.rar").apply { writeText("2") }
+        assertEquals(listOf(r1, r2), ArchiveFs.splitParts(r1))
+
+        dir.deleteRecursively()
+    }
 }

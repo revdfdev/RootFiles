@@ -12,6 +12,7 @@ import com.rootfiles.app.data.Bookmark
 import com.rootfiles.app.data.Prefs
 import com.rootfiles.app.data.Store
 import com.rootfiles.app.data.TabKind
+import com.rootfiles.app.fs.ArchiveFs
 import com.rootfiles.app.fs.FileEntry
 import com.rootfiles.app.fs.Fs
 import com.rootfiles.app.fs.Mounts
@@ -40,6 +41,7 @@ enum class Act(val label: String, val icon: Int = 0) {
     SEND("Share"),
     /** A whole archive. */
     UNPACK("Extract…"),
+    TEST_ARCHIVE("Test archive"),
     ZIP("Compress to ZIP"),
     TAR("Compress to 7z / TAR…"),
     ZIP_THIS("Compress to ZIP"),
@@ -78,7 +80,10 @@ class FileActions(private val activity: MainActivity) {
             if (!one.isDir) list.addAll(listOf(Act.TEXT_EDITOR, Act.VIEW_TEXT))
             list.add(Act.RENAME)
             if (!one.isDir) list.add(Act.SEND)
-            if (!one.isDir && ArchiveKind.of(one.name) != null) list.add(Act.UNPACK)
+            if (!one.isDir && ArchiveKind.of(one.name) != null) {
+                list.add(Act.UNPACK)
+                list.add(Act.TEST_ARCHIVE)
+            }
             list.addAll(listOf(Act.ZIP_THIS, Act.TAR_THIS, Act.BOOKMARK, Act.SHORTCUT, Act.COPY_PATH))
             if (tab.kind == TabKind.SEARCH) list.add(Act.PARENT)
             if (one.isDir && tab.kind != TabKind.SEARCH) list.add(Act.SET_HOME)
@@ -104,6 +109,7 @@ class FileActions(private val activity: MainActivity) {
         when (act) {
             Act.EXTRACT -> askDestination(Paths.splitArchive(tab.path).first) { Transfer.makeAndCopy(entries, it) }
             Act.UNPACK -> unpack(first.path)
+            Act.TEST_ARCHIVE -> testArchive(first.path)
             Act.EDIT, Act.TEXT_EDITOR -> Opener.text(activity, first, readOnly = false)
             Act.COPY -> activity.hold(Clipboard.Action.COPY, entries)
             Act.MOVE -> activity.hold(Clipboard.Action.MOVE, entries)
@@ -245,6 +251,16 @@ class FileActions(private val activity: MainActivity) {
     }
 
     fun unpack(archive: String) = askDestination(archive) { Transfer.extract(archive, it) }
+
+    private fun testArchive(archive: String) {
+        activity.busy("Testing archive…", { ArchiveFs.test(archive) }) { broken ->
+            if (broken == null) {
+                Dialogs.message(activity, "Archive OK", "${Paths.name(archive)} has no errors.")
+            } else {
+                Dialogs.message(activity, "Corrupt archive", "Broken entry: $broken")
+            }
+        }
+    }
 
     /** New archives go into the folder being looked at (for search results, beside the first item). */
     private fun archiveFolder(tab: Tab, entries: List<FileEntry>) =
