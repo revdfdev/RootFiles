@@ -9,13 +9,26 @@ import com.rootfiles.app.fs.PasswordRequired
 import com.rootfiles.app.fs.Paths
 import com.rootfiles.app.shell.Root
 import com.rootfiles.app.shell.quote
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZMethod
+import org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
+import org.apache.commons.compress.compressors.gzip.GzipParameters
+import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
+import org.tukaani.xz.LZMA2Options
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionLevel
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 private const val MAX_DEPTH = 64
 private const val PART = ".rfpart"
@@ -263,9 +276,127 @@ object Transfer {
         }
     }
 
-    enum class Pack(val ending: String) { ZIP(".zip"), TAR(".tar"), TAR_GZ(".tar.gz") }
+    enum class Level(val label: String) {
+        STORE("Store"),
+        FAST("Fast"),
+        NORMAL("Normal"),
+        MAXIMUM("Maximum"),
+    }
 
-    fun archive(sources: List<FileEntry>, target: String, kind: Pack, overwrite: Boolean = false): Job {
+    enum class Pack(val ending: String, val label: String, val singleFileOnly: Boolean = false) {
+        ZIP(".zip", "ZIP"),
+        SEVEN_Z(".7z", "7z"),
+        TAR(".tar", "TAR"),
+        TAR_GZ(".tar.gz", "TAR + Gzip"),
+        TAR_BZ2(".tar.bz2", "TAR + Bzip2"),
+        TAR_XZ(".tar.xz", "TAR + XZ"),
+        TAR_ZST(".tar.zst", "TAR + Zstandard"),
+        GZ(".gz", "Gzip (single file)", singleFileOnly = true),
+        BZ2(".bz2", "Bzip2 (single file)", singleFileOnly = true),
+        XZ(".xz", "XZ (single file)", singleFileOnly = true),
+    }
+
+    internal fun packToFile(
+        sources: List<FileEntry>,
+        outFile: File,
+        kind: Pack,
+        level: Level = Level.NORMAL,
+        password: CharArray? = null,
+        job: Job? = null,
+    ) {
+        if (kind == Pack.SEVEN_Z) {
+            SevenZOutputFile(outFile).use { seven ->
+                when (level) {
+                    Level.STORE -> seven.setContentCompression(SevenZMethod.COPY)
+                    Level.FAST -> seven.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(1))))
+                    Level.NORMAL -> seven.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(4))))
+                    Level.MAXIMUM -> seven.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(6))))
+                }
+                sources.forEach { addSevenZ(job, seven, it, it.name, 0) }
+            }
+            return
+        }
+        outFile.outputStream().buffered().use { packToStream(sources, it, kind, level, password, job) }
+    }
+
+    private fun packToStream(
+        sources: List<FileEntry>,
+        out: OutputStream,
+        kind: Pack,
+        level: Level,
+        password: CharArray?,
+        job: Job?,
+    ) {
+        if (kind == Pack.ZIP) {
+            val encrypted = password != null && password.isNotEmpty()
+            val zipOut = if (encrypted) {
+                net.lingala.zip4j.io.outputstream.ZipOutputStream(out, password)
+            } else {
+                net.lingala.zip4j.io.outputstream.ZipOutputStream(out)
+            }
+            zipOut.use { zip -> sources.forEach { addZip(job, zip, it, it.name, 0, level, encrypted) } }
+            return
+        }
+        if (kind.singleFileOnly) {
+            val single = sources.singleOrNull()
+            if (single == null || single.isDir || single.isLink) {
+                throw IOException("Single-file compression requires one file")
+            }
+            compressorOut(out, kind, level).use { compressed ->
+                Fs.of(single.path).read(single.path).use { pump(job, it, compressed) }
+            }
+            job?.let { it.doneItems++ }
+            return
+        }
+        val compressed = compressorOut(out, kind, level)
+        TarArchiveOutputStream(compressed, "UTF-8").use { tar ->
+            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+            tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
+            sources.forEach { addTar(job, tar, it, it.name, 0) }
+        }
+    }
+
+    private fun compressorOut(out: OutputStream, kind: Pack, level: Level): OutputStream = when (kind) {
+        Pack.TAR_GZ, Pack.GZ -> GzipCompressorOutputStream(
+            out,
+            GzipParameters().apply {
+                compressionLevel = when (level) {
+                    Level.STORE -> 0
+                    Level.FAST -> 1
+                    Level.NORMAL -> 6
+                    Level.MAXIMUM -> 9
+                }
+            },
+        )
+        Pack.TAR_BZ2, Pack.BZ2 -> BZip2CompressorOutputStream(
+            out,
+            when (level) {
+                Level.STORE, Level.FAST -> 1
+                Level.NORMAL -> 6
+                Level.MAXIMUM -> 9
+            },
+        )
+        Pack.TAR_XZ, Pack.XZ -> XZCompressorOutputStream(
+            out,
+            when (level) {
+                Level.STORE -> 0
+                Level.FAST -> 1
+                Level.NORMAL -> 6
+                Level.MAXIMUM -> 9
+            },
+        )
+        Pack.TAR_ZST -> io.airlift.compress.zstd.ZstdOutputStream(out)
+        else -> out
+    }
+
+    fun archive(
+        sources: List<FileEntry>,
+        target: String,
+        kind: Pack,
+        overwrite: Boolean = false,
+        level: Level = Level.NORMAL,
+        password: CharArray? = null,
+    ): Job {
         val name = Paths.name(target)
         return Operations.start("Creating $name", "Archive") { job ->
             val folder = Paths.parent(target) ?: throw IOException("No destination folder")
@@ -282,18 +413,21 @@ object Transfer {
             if (to.stat(part)?.isLink == true) throw IOException("Refusing to write through a link")
             var done = false
             try {
-                to.write(part).use { raw ->
-                    val out = raw.buffered()
-                    if (kind == Pack.ZIP) {
-                        ZipOutputStream(out).use { zip -> sources.forEach { addZip(job, zip, it, it.name, 0) } }
+                if (kind == Pack.SEVEN_Z) {
+                    if (Paths.isLocal(part) && !DeviceFs.usesShell(part)) {
+                        packToFile(sources, File(part), kind, level, password, job)
                     } else {
-                        val compressed: OutputStream = if (kind == Pack.TAR_GZ) GzipCompressorOutputStream(out) else out
-                        TarArchiveOutputStream(compressed, "UTF-8").use { tar ->
-                            tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
-                            tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
-                            sources.forEach { addTar(job, tar, it, it.name, 0) }
+                        val dir = File(com.rootfiles.app.App.instance.cacheDir, "archives").apply { mkdirs() }
+                        val temp = File.createTempFile("pack", ".7z", dir)
+                        try {
+                            packToFile(sources, temp, kind, level, password, job)
+                            temp.inputStream().use { input -> to.write(part).use { input.copyTo(it) } }
+                        } finally {
+                            temp.delete()
                         }
                     }
+                } else {
+                    to.write(part).use { raw -> packToStream(sources, raw.buffered(), kind, level, password, job) }
                 }
                 // the old archive is only removed once the new one is complete
                 if (old != null && !Paths.isLocal(target)) to.delete(target)
@@ -301,6 +435,7 @@ object Transfer {
                 done = true
                 job.resultFolder = folder
             } finally {
+                password?.fill('\u0000')
                 if (!done) {
                     try {
                         if (to.stat(part) != null) to.delete(part)
@@ -312,6 +447,14 @@ object Transfer {
         }
     }
 
+    private fun pump(job: Job?, input: InputStream, output: OutputStream) {
+        if (job != null) {
+            job.pump(input, output)
+        } else {
+            input.copyTo(output)
+        }
+    }
+
     fun makeFolders(dir: String) {
         val fs = Fs.of(dir)
         if (fs.stat(dir) != null) return
@@ -319,27 +462,97 @@ object Transfer {
         fs.mkdir(dir)
     }
 
-    private fun addZip(job: Job, zip: ZipOutputStream, entry: FileEntry, name: String, depth: Int) {
-        job.check()
-        job.current = entry.name
+    private fun addZip(
+        job: Job?,
+        zip: net.lingala.zip4j.io.outputstream.ZipOutputStream,
+        entry: FileEntry,
+        name: String,
+        depth: Int,
+        level: Level,
+        encrypted: Boolean,
+    ) {
+        job?.check()
+        job?.let { it.current = entry.name }
+        val params = ZipParameters().apply {
+            fileNameInZip = if (entry.isDir) "$name/" else name
+            if (entry.modified > 0) lastModifiedFileTime = entry.modified
+            if (entry.isDir) {
+                compressionMethod = CompressionMethod.STORE
+                entrySize = 0L
+            } else if (level == Level.STORE && entry.size >= 0) {
+                compressionMethod = CompressionMethod.STORE
+                entrySize = entry.size
+            } else {
+                compressionMethod = CompressionMethod.DEFLATE
+                compressionLevel = when (level) {
+                    Level.STORE -> CompressionLevel.NO_COMPRESSION
+                    Level.FAST -> CompressionLevel.FASTEST
+                    Level.NORMAL -> CompressionLevel.NORMAL
+                    Level.MAXIMUM -> CompressionLevel.MAXIMUM
+                }
+            }
+            if (encrypted && !entry.isDir) {
+                isEncryptFiles = true
+                encryptionMethod = EncryptionMethod.AES
+                aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+            }
+        }
         if (entry.isDir) {
             if (entry.isLink || depth > MAX_DEPTH) return
-            zip.putNextEntry(ZipEntry("$name/").apply { if (entry.modified > 0) time = entry.modified })
+            zip.putNextEntry(params)
             zip.closeEntry()
-            Fs.of(entry.path).list(entry.path).forEach { addZip(job, zip, it, "$name/${it.name}", depth + 1) }
+            Fs.of(entry.path).list(entry.path).forEach { addZip(job, zip, it, "$name/${it.name}", depth + 1, level, encrypted) }
         } else {
             Fs.of(entry.path).read(entry.path).use { input ->
-                zip.putNextEntry(ZipEntry(name).apply { if (entry.modified > 0) time = entry.modified })
-                job.pump(input, zip)
+                zip.putNextEntry(params)
+                pump(job, input, zip)
                 zip.closeEntry()
             }
         }
-        job.doneItems++
+        job?.let { it.doneItems++ }
     }
 
-    private fun addTar(job: Job, tar: TarArchiveOutputStream, entry: FileEntry, name: String, depth: Int) {
-        job.check()
-        job.current = entry.name
+    private fun addSevenZ(job: Job?, seven: SevenZOutputFile, entry: FileEntry, name: String, depth: Int) {
+        job?.check()
+        job?.let { it.current = entry.name }
+        if (entry.isDir) {
+            if (entry.isLink || depth > MAX_DEPTH) return
+            val header = SevenZArchiveEntry().apply {
+                this.name = "$name/"
+                isDirectory = true
+                if (entry.modified > 0) setLastModifiedDate(java.util.Date(entry.modified))
+            }
+            seven.putArchiveEntry(header)
+            seven.closeArchiveEntry()
+            Fs.of(entry.path).list(entry.path).forEach { addSevenZ(job, seven, it, "$name/${it.name}", depth + 1) }
+        } else {
+            val header = SevenZArchiveEntry().apply {
+                this.name = name
+                isDirectory = false
+                if (entry.modified > 0) setLastModifiedDate(java.util.Date(entry.modified))
+            }
+            seven.putArchiveEntry(header)
+            Fs.of(entry.path).read(entry.path).use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    job?.check()
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    seven.write(buf, 0, n)
+                    job?.let {
+                        it.doneBytes += n
+                        Operations.progressed()
+                    }
+                }
+            }
+            seven.closeArchiveEntry()
+        }
+        job?.let { it.doneItems++ }
+    }
+
+    private fun addTar(job: Job?, tar: TarArchiveOutputStream, entry: FileEntry, name: String, depth: Int) {
+        job?.check()
+        job?.let { it.current = entry.name }
         val mode = entry.perms?.let { com.rootfiles.app.fs.Format.mode(it) }
         if (entry.isDir) {
             if (entry.isLink || depth > MAX_DEPTH) return
@@ -351,7 +564,7 @@ object Transfer {
             Fs.of(entry.path).list(entry.path).forEach { addTar(job, tar, it, "$name/${it.name}", depth + 1) }
         } else {
             // a tar header states the size before the data, so read the current one
-            val size = Fs.of(entry.path).stat(entry.path)?.size ?: entry.size
+            val size = if (entry.size >= 0) entry.size else Fs.of(entry.path).stat(entry.path)?.size ?: entry.size
             if (size < 0) throw IOException("${entry.name}: size unknown")
             val header = TarArchiveEntry(name)
             header.size = size
@@ -359,11 +572,11 @@ object Transfer {
             if (mode != null) header.mode = 0x8000 or mode
             Fs.of(entry.path).read(entry.path).use { input ->
                 tar.putArchiveEntry(header)
-                job.pump(input, tar)
+                pump(job, input, tar)
                 tar.closeArchiveEntry()
             }
         }
-        job.doneItems++
+        job?.let { it.doneItems++ }
     }
 
     /** Everything in an archive, into [destDir]. */

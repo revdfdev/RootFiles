@@ -74,6 +74,7 @@ dependencies {
     implementation("net.lingala.zip4j:zip4j:2.11.5")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("org.tukaani:xz:1.10")
+    implementation("io.airlift:aircompressor:0.27")
     implementation("me.zhanghai.android.libarchive:library:1.1.6")
 
     // Network (SMB 2/3) folders

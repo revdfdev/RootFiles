@@ -772,7 +772,7 @@ class LogicTest {
         val real = File(folder, "real").apply { writeText("keep") }
         val link = File(folder, "out.rfpart").also { Files.createSymbolicLink(it.toPath(), real.toPath()) }
         val p = ProcessBuilder("/bin/sh", "-c", RootFs.writeScript(link.path)).start()
-        p.outputStream.use { it.write("overwrite".toByteArray()) }
+        runCatching { p.outputStream.use { it.write("overwrite".toByteArray()) } }
         assertTrue(p.waitFor() != 0)
         assertEquals("keep", real.readText())
         folder.deleteRecursively()
@@ -848,6 +848,71 @@ class LogicTest {
         }
         assertTrue(seenFile != null)
         assertFalse(seenFile!!.exists())
+        dir.deleteRecursively()
+    }
+
+    @Test fun createAesZipAndArchiveFormatsAndLevels() {
+        val dir = Files.createTempDirectory("pack").toFile()
+        val payload = "RootFiles compressible payload 1234567890 ".repeat(500)
+        val src = File(dir, "sample.txt").apply { writeText(payload) }
+        val entry = FileEntry(src.name, src.path, isDir = false, size = src.length(), modified = src.lastModified())
+
+        // R8: AES-encrypted zip opens only with the right password
+        val zipOut = File(dir, "secret.zip")
+        com.rootfiles.app.ops.Transfer.packToFile(
+            listOf(entry), zipOut, com.rootfiles.app.ops.Transfer.Pack.ZIP,
+            com.rootfiles.app.ops.Transfer.Level.NORMAL, "hunter2".toCharArray(),
+        )
+        val zf = net.lingala.zip4j.ZipFile(zipOut, "hunter2".toCharArray())
+        val header = zf.fileHeaders.single()
+        assertEquals(net.lingala.zip4j.model.enums.EncryptionMethod.AES, header.encryptionMethod)
+        assertEquals(payload, zf.getInputStream(header).bufferedReader().readText())
+        assertTrue(
+            runCatching {
+                net.lingala.zip4j.ZipFile(zipOut, "wrong".toCharArray()).getInputStream(header).readBytes()
+            }.isFailure,
+        )
+
+        // R9: 7z, tar.xz, tar.bz2, tar.zst, and single-file .gz/.bz2/.xz round-trip
+        val formats = listOf(
+            com.rootfiles.app.ops.Transfer.Pack.SEVEN_Z,
+            com.rootfiles.app.ops.Transfer.Pack.TAR_XZ,
+            com.rootfiles.app.ops.Transfer.Pack.TAR_BZ2,
+            com.rootfiles.app.ops.Transfer.Pack.TAR_ZST,
+            com.rootfiles.app.ops.Transfer.Pack.GZ,
+            com.rootfiles.app.ops.Transfer.Pack.BZ2,
+            com.rootfiles.app.ops.Transfer.Pack.XZ,
+        )
+        for (fmt in formats) {
+            val out = File(dir, "out${fmt.ending}")
+            com.rootfiles.app.ops.Transfer.packToFile(listOf(entry), out, fmt)
+            assertTrue("${fmt.ending} should be non-empty", out.length() > 0)
+            val extracted = when (fmt) {
+                com.rootfiles.app.ops.Transfer.Pack.SEVEN_Z -> org.apache.commons.compress.archivers.sevenz.SevenZFile.builder().setFile(out).get().use { sz ->
+                    sz.nextEntry
+                    sz.getInputStream(sz.entries.first()).readBytes()
+                }
+                com.rootfiles.app.ops.Transfer.Pack.TAR_XZ,
+                com.rootfiles.app.ops.Transfer.Pack.TAR_BZ2,
+                com.rootfiles.app.ops.Transfer.Pack.TAR_ZST -> ArchiveKind.openTar(out.name, out.inputStream()).use { tar ->
+                    tar.nextEntry
+                    tar.readBytes()
+                }
+                com.rootfiles.app.ops.Transfer.Pack.GZ -> org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream(out.inputStream()).use { it.readBytes() }
+                com.rootfiles.app.ops.Transfer.Pack.BZ2 -> org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream(out.inputStream()).use { it.readBytes() }
+                com.rootfiles.app.ops.Transfer.Pack.XZ -> org.apache.commons.compress.compressors.xz.XZCompressorInputStream(out.inputStream()).use { it.readBytes() }
+                else -> error("unexpected")
+            }
+            assertEquals("mismatch for ${fmt.ending}", payload, String(extracted))
+        }
+
+        // R10: compression level changes output size
+        val storeZip = File(dir, "store.zip")
+        val maxZip = File(dir, "max.zip")
+        com.rootfiles.app.ops.Transfer.packToFile(listOf(entry), storeZip, com.rootfiles.app.ops.Transfer.Pack.ZIP, com.rootfiles.app.ops.Transfer.Level.STORE)
+        com.rootfiles.app.ops.Transfer.packToFile(listOf(entry), maxZip, com.rootfiles.app.ops.Transfer.Pack.ZIP, com.rootfiles.app.ops.Transfer.Level.MAXIMUM)
+        assertTrue(maxZip.length() < storeZip.length())
+
         dir.deleteRecursively()
     }
 }

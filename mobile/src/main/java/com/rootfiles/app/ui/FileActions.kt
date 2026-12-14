@@ -41,9 +41,9 @@ enum class Act(val label: String, val icon: Int = 0) {
     /** A whole archive. */
     UNPACK("Extract…"),
     ZIP("Compress to ZIP"),
-    TAR("Compress to TAR"),
+    TAR("Compress to 7z / TAR…"),
     ZIP_THIS("Compress to ZIP"),
-    TAR_THIS("Compress to TAR"),
+    TAR_THIS("Compress to 7z / TAR…"),
     BOOKMARK("Save this place"),
     SHORTCUT("Add to home screen"),
     COPY_PATH("Copy location"),
@@ -111,8 +111,8 @@ class FileActions(private val activity: MainActivity) {
             Act.DELETE -> delete(entries)
             Act.OPEN_TAB -> activity.openTab(TabKind.FOLDER, first.name, first.path)
             Act.OPEN_WITH -> Opener.openAs(activity, first)
-            Act.ZIP, Act.ZIP_THIS -> zip(tab, entries)
-            Act.TAR, Act.TAR_THIS -> tar(tab, entries)
+            Act.ZIP, Act.ZIP_THIS -> compress(tab, entries, Transfer.Pack.ZIP)
+            Act.TAR, Act.TAR_THIS -> compress(tab, entries, Transfer.Pack.SEVEN_Z)
             Act.RENAME -> rename(first)
             Act.PERMISSIONS -> ensureWritable(first.path) { PropertiesDialogs.permissions(activity, entries, reload) }
             Act.PROPERTIES -> PropertiesDialogs.properties(activity, first)
@@ -250,39 +250,82 @@ class FileActions(private val activity: MainActivity) {
     private fun archiveFolder(tab: Tab, entries: List<FileEntry>) =
         if (tab.kind == TabKind.SEARCH) Paths.parent(entries[0].path) ?: tab.path else tab.path
 
-    private fun zip(tab: Tab, entries: List<FileEntry>) {
+    private fun compress(tab: Tab, entries: List<FileEntry>, defaultKind: Transfer.Pack) {
         val folder = archiveFolder(tab, entries)
-        Dialogs.input(
-            activity, "Name of the ZIP file", "Goes to $folder", defaultArchiveName(tab, entries) + ".zip", "Compress",
-        ) { entered -> pack(entries, folder, entered, Transfer.Pack.ZIP) }
-    }
+        val allowSingle = entries.size == 1 && !entries[0].isDir && !entries[0].isLink
+        val kinds = Transfer.Pack.entries.filter { allowSingle || !it.singleFileOnly }
+        val levels = Transfer.Level.entries
+        val defaultName = defaultArchiveName(tab, entries)
+        val (field, edit) = Dialogs.field(activity, "Goes to $folder", defaultName + defaultKind.ending)
 
-    private fun tar(tab: Tab, entries: List<FileEntry>) {
-        val folder = archiveFolder(tab, entries)
-        val (field, edit) = Dialogs.field(activity, "Goes to $folder", defaultArchiveName(tab, entries))
-        val group = RadioGroup(activity).apply { setPadding(activity.dp(24), activity.dp(8), activity.dp(24), 0) }
-        val none = RadioButton(activity).apply { text = "Plain TAR"; id = android.view.View.generateViewId() }
-        val gzip = RadioButton(activity).apply { text = "Gzip"; id = android.view.View.generateViewId() }
-        group.addView(TextView(activity).apply { text = "Format" })
-        group.addView(none)
-        group.addView(gzip)
-        group.check(none.id)
-        Dialogs.builder(activity).setTitle("Name of the TAR file").setView(Dialogs.column(activity, field, group))
+        val pad = activity.dp(24)
+        val formatLabel = TextView(activity).apply {
+            text = "Format"
+            setPadding(pad, activity.dp(12), pad, activity.dp(4))
+        }
+        val formatSpinner = android.widget.Spinner(activity).apply {
+            setPadding(pad, 0, pad, 0)
+            adapter = android.widget.ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, kinds.map { it.label })
+            setSelection(kinds.indexOf(defaultKind).coerceAtLeast(0))
+        }
+        val levelLabel = TextView(activity).apply {
+            text = "Compression level"
+            setPadding(pad, activity.dp(12), pad, activity.dp(4))
+        }
+        val levelSpinner = android.widget.Spinner(activity).apply {
+            setPadding(pad, 0, pad, 0)
+            adapter = android.widget.ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, levels.map { it.label })
+            setSelection(levels.indexOf(Transfer.Level.NORMAL))
+        }
+        val (passField, passEdit) = Dialogs.field(activity, "Password (optional, AES-256)", "")
+        passEdit.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+
+        var currentKind = kinds[formatSpinner.selectedItemPosition]
+        passField.visibility = if (currentKind == Transfer.Pack.ZIP) android.view.View.VISIBLE else android.view.View.GONE
+        formatSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, pos: Int, id: Long) {
+                val next = kinds[pos]
+                val base = stripKnownEnding(edit.text.toString().trim())
+                if (base.isNotEmpty()) edit.setText(base + next.ending)
+                currentKind = next
+                passField.visibility = if (next == Transfer.Pack.ZIP) android.view.View.VISIBLE else android.view.View.GONE
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
+
+        Dialogs.builder(activity)
+            .setTitle("Create archive")
+            .setView(Dialogs.column(activity, field, formatLabel, formatSpinner, levelLabel, levelSpinner, passField))
             .setPositiveButton("Compress") { _, _ ->
-                val kind = if (group.checkedRadioButtonId == gzip.id) Transfer.Pack.TAR_GZ else Transfer.Pack.TAR
-                pack(entries, folder, edit.text.toString(), kind)
+                val kind = kinds[formatSpinner.selectedItemPosition]
+                val level = levels[levelSpinner.selectedItemPosition]
+                val pass = passEdit.text.toString().takeIf { kind == Transfer.Pack.ZIP && it.isNotEmpty() }?.toCharArray()
+                pack(entries, folder, edit.text.toString(), kind, level, pass)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
+    private fun stripKnownEnding(name: String): String {
+        val lower = name.lowercase()
+        val endings = Transfer.Pack.entries.map { it.ending } + listOf(".tgz", ".tbz2", ".txz", ".tzst")
+        val match = endings.filter { lower.endsWith(it) }.maxByOrNull { it.length }
+        return if (match == null) name else name.dropLast(match.length)
+    }
+
     /** A typed ending is dropped, and only the last part of a typed path is used. */
-    private fun pack(entries: List<FileEntry>, folder: String, entered: String, kind: Transfer.Pack) {
-        var base = entered.trim()
-        val endings = if (kind == Transfer.Pack.ZIP) listOf(".zip") else listOf(".tar.gz", ".tgz", ".tar")
-        endings.firstOrNull { base.lowercase().endsWith(it) }?.let { base = base.dropLast(it.length) }
+    private fun pack(
+        entries: List<FileEntry>,
+        folder: String,
+        entered: String,
+        kind: Transfer.Pack,
+        level: Transfer.Level,
+        password: CharArray?,
+    ) {
+        var base = stripKnownEnding(entered.trim())
         if (!base.endsWith("/")) base = base.substringAfterLast('/')
         if (!Paths.isValidName(base)) {
+            password?.fill('\u0000')
             activity.toast("Give the archive a name")
             return
         }
@@ -292,10 +335,10 @@ class FileActions(private val activity: MainActivity) {
             background({ Fs.of(target).stat(target) != null }) { result ->
                 if (result.getOrDefault(false)) {
                     Dialogs.confirm(activity, "Name already used", "Replace the $name that is already there?") {
-                        Transfer.archive(entries, target, kind, overwrite = true)
+                        Transfer.archive(entries, target, kind, overwrite = true, level = level, password = password)
                     }
                 } else {
-                    Transfer.archive(entries, target, kind)
+                    Transfer.archive(entries, target, kind, level = level, password = password)
                 }
             }
         }

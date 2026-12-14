@@ -8,7 +8,7 @@ import java.io.InputStream
 
 enum class ArchiveKind(private val endings: List<String>) {
     ZIP(listOf(".zip", ".jar", ".apk")),
-    TAR(listOf(".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")),
+    TAR(listOf(".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst")),
     RAR(listOf(".rar")),
     SEVEN_Z(listOf(".7z"));
 
@@ -34,6 +34,7 @@ enum class ArchiveKind(private val endings: List<String>) {
                 lower.endsWith("gz") -> GzipCompressorInputStream(buffered, true)
                 lower.endsWith("bz2") -> BZip2CompressorInputStream(buffered, true)
                 lower.endsWith("xz") -> XZCompressorInputStream(buffered, true, MAX_MEMORY_LIMIT_KB)
+                lower.endsWith("zst") -> io.airlift.compress.zstd.ZstdInputStream(buffered)
                 else -> buffered
             }
             val limited = if (maxBytes < Long.MAX_VALUE) com.rootfiles.app.fs.ArchiveFs.bounded(plain, maxBytes) else plain
