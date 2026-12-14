@@ -4,9 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.ParcelFileDescriptor
-import android.system.ErrnoException
-import android.system.Os
 import android.webkit.MimeTypeMap
 import android.widget.ScrollView
 import android.widget.TextView
@@ -23,9 +20,7 @@ import com.rootfiles.app.theme.dp
 import com.rootfiles.app.viewer.DatabaseActivity
 import com.rootfiles.app.viewer.TextEditorActivity
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
-import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 /** What happens when a file is tapped. */
@@ -175,39 +170,6 @@ object Opener {
         }
     }
 
-    /** A picked file asks first when Root Files couldn't open it itself (null), or when it really is Root Files' own data. */
-    fun pickNeedsConsent(realPath: String?, ownDirs: List<File>): Boolean = realPath == null || isOwnPath(realPath, ownDirs)
-
-    /** A cache copy of a file picked for another app, and whether the user has to agree before it goes. */
-    class Picked(val file: File, val ask: Boolean)
-
-    /**
-     * Copies the picked file to the cache. A local file is opened once, judged by the path that open file really
-     * has, and copied from that same open file, so a link swapped after the check can't change what is sent.
-     */
-    @Throws(IOException::class)
-    fun pick(context: Context, entry: FileEntry): Picked {
-        val path = entry.path
-        val ownDirs = ownDirs(context)
-        if (!Paths.isLocal(path)) {
-            return Picked(cacheCopy(context, entry, Fs.of(path).read(path)), needsConsent(path, ownDirs))
-        }
-        val opened = try {
-            ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
-        } catch (_: FileNotFoundException) {
-            return Picked(cacheCopy(context, entry, Fs.of(path).read(path)), ask = true)
-        }
-        val input = ParcelFileDescriptor.AutoCloseInputStream(opened)
-        val realPath = try {
-            Os.readlink("/proc/self/fd/${opened.fd}")
-        } catch (_: ErrnoException) {
-            null
-        }
-        return Picked(cacheCopy(context, entry, input), pickNeedsConsent(realPath, ownDirs))
-    }
-
-    fun uriFor(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-
     /** Follows links; a file that can't be resolved counts as own. */
     private fun isOwn(file: File, ownDirs: List<File>): Boolean {
         val path = try {
@@ -221,23 +183,16 @@ object Opener {
     /** A link other apps can read. Files only root or the network can reach, and Root Files' own data, are copied to the cache first. */
     @Throws(IOException::class)
     fun contentUri(context: Context, entry: FileEntry, ownDirs: List<File> = ownDirs(context)): Uri {
-        val file = if (needsCopy(entry.path, ownDirs)) {
-            cacheCopy(context, entry, Fs.of(entry.path).read(entry.path))
-        } else {
-            File(entry.path)
+        var file = File(entry.path)
+        if (needsCopy(entry.path, ownDirs)) {
+            val folder = File(context.cacheDir, "open/${(entry.path + entry.modified + entry.size).hashCode()}")
+            folder.mkdirs()
+            file = File(folder, entry.name)
+            val part = File(folder, ".part")
+            Fs.of(entry.path).read(entry.path).use { input -> part.outputStream().use { input.copyTo(it) } }
+            if (!part.renameTo(file)) throw IOException("Could not prepare the file")
         }
-        return uriFor(context, file)
-    }
-
-    /** Copies [input] into the cache under the entry's name and closes it. */
-    private fun cacheCopy(context: Context, entry: FileEntry, input: InputStream): File = input.use {
-        val folder = File(context.cacheDir, "open/${(entry.path + entry.modified + entry.size).hashCode()}")
-        folder.mkdirs()
-        val file = File(folder, entry.name)
-        val part = File(folder, ".part")
-        part.outputStream().use { out -> input.copyTo(out) }
-        if (!part.renameTo(file)) throw IOException("Could not prepare the file")
-        file
+        return FileProvider.getUriForFile(context, "${App.instance.packageName}.files", file)
     }
 
     fun external(activity: MainActivity, entry: FileEntry, mime: String, chooser: Boolean = false) {

@@ -1081,24 +1081,24 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         updateChrome()
     }
 
-    /** True while a picked file is being copied, so a second tap doesn't start another. */
+    /** True while a picked file is being checked or prepared, so a second tap doesn't start another. */
     private var preparingPick = false
 
     private fun pick(entry: FileEntry) {
         if (preparingPick) return
         preparingPick = true
-        val work = {
+        val check = {
             try {
-                Opener.pick(this, entry)
+                Opener.needsConsent(entry.path, Opener.ownDirs(this))
             } finally {
                 runOnUiThread { preparingPick = false }
             }
         }
-        busy("One moment…", work) { picked ->
-            if (!picked.ask) return@busy handOver(picked.file)
+        busy("One moment…", check) { ask ->
+            if (!ask) return@busy handOver(entry)
             Dialogs.confirm(
                 this, "Give a protected file", "Give ${callerName()} a copy of ${entry.name}? Other apps can't read this file.", "Give",
-            ) { handOver(picked.file) }
+            ) { handOver(entry) }
         }
     }
 
@@ -1112,9 +1112,19 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
     }
 
-    private fun handOver(copy: File) {
-        setResult(RESULT_OK, Intent().setData(Opener.uriFor(this, copy)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        finish()
+    private fun handOver(entry: FileEntry) {
+        preparingPick = true
+        val prepare = {
+            try {
+                Opener.contentUri(this, entry)
+            } finally {
+                runOnUiThread { preparingPick = false }
+            }
+        }
+        busy("One moment…", prepare) { uri ->
+            setResult(RESULT_OK, Intent().setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            finish()
+        }
     }
 
     // --- Buttons and paste -----------------------------------------------------------
