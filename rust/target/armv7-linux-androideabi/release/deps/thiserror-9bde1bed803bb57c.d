@@ -1,0 +1,14 @@
+/home/rehan/code/RootFiles/rust/target/armv7-linux-androideabi/release/deps/thiserror-9bde1bed803bb57c.d: /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/rehan/code/RootFiles/rust/target/armv7-linux-androideabi/release/build/thiserror-80d4471f2411ba89/out/private.rs
+
+/home/rehan/code/RootFiles/rust/target/armv7-linux-androideabi/release/deps/libthiserror-9bde1bed803bb57c.rlib: /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/rehan/code/RootFiles/rust/target/armv7-linux-androideabi/release/build/thiserror-80d4471f2411ba89/out/private.rs
+
+/home/rehan/code/RootFiles/rust/target/armv7-linux-androideabi/release/deps/libthiserror-9bde1bed803bb57c.rmeta: /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/rehan/code/RootFiles/rust/target/armv7-linux-androideabi/release/build/thiserror-80d4471f2411ba89/out/private.rs
+
+/home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs:
+/home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs:
+/home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs:
+/home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs:
+/home/rehan/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs:
+/home/rehan/code/RootFiles/rust/target/armv7-linux-androideabi/release/build/thiserror-80d4471f2411ba89/out/private.rs:
+
+# env-dep:OUT_DIR=/home/rehan/code/RootFiles/rust/target/armv7-linux-androideabi/release/build/thiserror-80d4471f2411ba89/out
