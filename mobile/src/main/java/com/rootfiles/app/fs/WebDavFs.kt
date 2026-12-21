@@ -36,6 +36,8 @@ object WebDavFs : FileSystem {
     private const val READ_TIMEOUT_MS = 35_000
     internal const val MAX_PROPFIND_BYTES = 16 * 1024 * 1024
     internal const val MAX_PROPFIND_ENTRIES = 50_000
+    private const val MAX_HEADERS = 128
+    private const val MAX_HEADER_LINE_BYTES = 8192
 
     private val active = ConcurrentHashMap.newKeySet<String>()
 
@@ -107,19 +109,30 @@ object WebDavFs : FileSystem {
         handle: (statusCode: Int, statusMessage: String, body: InputStream) -> T,
     ): T {
         val raw = Socket()
-        raw.connect(InetSocketAddress(target.server.host, target.server.port), CONNECT_TIMEOUT_MS)
-        raw.soTimeout = READ_TIMEOUT_MS
-        val socket: Socket = if (target.https) {
-            val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-                .createSocket(raw, target.server.host, target.server.port, true) as SSLSocket
-            ssl.startHandshake()
-            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(target.server.host, ssl.session)) {
-                ssl.close()
-                throw SSLPeerUnverifiedException("Hostname ${target.server.host} not verified")
+        var sslSocket: SSLSocket? = null
+        val socket: Socket = try {
+            raw.connect(InetSocketAddress(target.server.host, target.server.port), CONNECT_TIMEOUT_MS)
+            raw.soTimeout = READ_TIMEOUT_MS
+            if (target.https) {
+                val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    .createSocket(raw, target.server.host, target.server.port, true) as SSLSocket
+                sslSocket = ssl
+                ssl.startHandshake()
+                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(target.server.host, ssl.session)) {
+                    throw SSLPeerUnverifiedException("Hostname ${target.server.host} not verified")
+                }
+                ssl
+            } else {
+                raw
             }
-            ssl
-        } else {
-            raw
+        } catch (e: IOException) {
+            runCatching { sslSocket?.close() }
+            runCatching { raw.close() }
+            throw e
+        } catch (e: RuntimeException) {
+            runCatching { sslSocket?.close() }
+            runCatching { raw.close() }
+            throw e
         }
         socket.use { s ->
             val portPart = if (target.server.port != target.server.protocol.defaultPort) ":${target.server.port}" else ""
@@ -142,9 +155,11 @@ object WebDavFs : FileSystem {
 
             var chunked = false
             var contentLength = -1L
+            var headerCount = 0
             while (true) {
                 val line = readLineAscii(input) ?: break
                 if (line.isEmpty()) break
+                if (++headerCount > MAX_HEADERS) throw IOException("Too many HTTP response headers")
                 val colon = line.indexOf(':')
                 if (colon <= 0) continue
                 val name = line.substring(0, colon).trim().lowercase(Locale.US)
@@ -173,7 +188,8 @@ object WebDavFs : FileSystem {
             val b = input.read()
             if (b < 0) return if (buf.size() == 0) null else buf.toString("US-ASCII").trimEnd('\r')
             if (b == '\n'.code) return buf.toString("US-ASCII").trimEnd('\r')
-            if (buf.size() < 8192) buf.write(b)
+            if (buf.size() >= MAX_HEADER_LINE_BYTES) throw IOException("HTTP header line too long")
+            buf.write(b)
         }
     }
 
@@ -184,7 +200,7 @@ object WebDavFs : FileSystem {
             val sizeLine = readLineAscii(input)?.substringBefore(';')?.trim() ?: break
             val size = sizeLine.toIntOrNull(16) ?: throw IOException("Invalid chunk size")
             if (size == 0) break
-            if (out.size() + size > limit) throw IOException("WebDAV response exceeded size limit")
+            if (size < 0 || size > limit - out.size()) throw IOException("WebDAV response exceeded size limit")
             var remaining = size
             while (remaining > 0) {
                 val n = input.read(buf, 0, minOf(remaining, buf.size))
