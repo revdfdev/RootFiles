@@ -193,17 +193,28 @@ object SftpFs : FileSystem {
                 }
             }
             SftpAuth.KEY -> {
-                val keyProvider = loadKey(ssh, serverName, privateKey, keyPassphrase)
-                ssh.authPublickey(user, keyProvider)
+                val keyText = privateKey?.takeIf { it.isNotBlank() }
+                    ?: throw IOException("Select a private key for $serverName (Edit the server)")
+                val keyFinder = keyPassphrase?.takeIf { it.isNotEmpty() }?.let { oneShotPassword(it) }
+                try {
+                    val keyProvider = ssh.loadKeys(keyText, null, keyFinder)
+                    ssh.authPublickey(user, keyProvider)
+                } finally {
+                    keyFinder?.wipe()
+                }
             }
             SftpAuth.KEY_AND_PASSWORD -> {
-                val keyProvider = loadKey(ssh, serverName, privateKey, keyPassphrase)
+                val keyText = privateKey?.takeIf { it.isNotBlank() }
+                    ?: throw IOException("Select a private key for $serverName (Edit the server)")
                 val pass = password ?: throw IOException("Enter the password for $serverName again (Edit the server)")
-                val finder = oneShotPassword(pass)
+                val keyFinder = keyPassphrase?.takeIf { it.isNotEmpty() }?.let { oneShotPassword(it) }
+                val passFinder = oneShotPassword(pass)
                 try {
-                    ssh.auth(user, AuthPublickey(keyProvider), AuthPassword(finder))
+                    val keyProvider = ssh.loadKeys(keyText, null, keyFinder)
+                    ssh.auth(user, AuthPublickey(keyProvider), AuthPassword(passFinder))
                 } finally {
-                    finder.wipe()
+                    keyFinder?.wipe()
+                    passFinder.wipe()
                 }
             }
             SftpAuth.KEYBOARD_INTERACTIVE -> {
@@ -223,17 +234,6 @@ object SftpFs : FileSystem {
                     override fun shouldRetry(): Boolean = false
                 }))
             }
-        }
-    }
-
-    private fun loadKey(ssh: SSHClient, serverName: String, privateKey: String?, passphrase: String?): KeyProvider {
-        val keyText = privateKey?.takeIf { it.isNotBlank() }
-            ?: throw IOException("Select a private key for $serverName (Edit the server)")
-        val finder = passphrase?.takeIf { it.isNotEmpty() }?.let { oneShotPassword(it) }
-        return try {
-            ssh.loadKeys(keyText, null, finder)
-        } finally {
-            finder?.wipe()
         }
     }
 
