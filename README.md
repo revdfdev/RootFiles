@@ -36,41 +36,50 @@ Signing certificate SHA-256, to check the APK you install:
 **Files**
 - Tabs that remember where you were; detailed, simple and icon views
 - Copy, move, rename, delete, create and share; select many items at once
-- Long copies and extractions keep running in the background
+- Freedesktop.org **Trash** screen (`.Trash/files/` + `.Trash/info/*.trashinfo`) with restore, permanent delete, and empty actions
+- Sequential background job queue with notification cancel, active job count, completion alerts, and reopenable progress
 - Find files by name, with `*` and `?` wildcards
 - Sort by name, date, size or type, for every folder, one tab or one folder
 - Saved places, home screen shortcuts and "copy location"
 - Used and free space, and whether the folder can be changed, above the list
 
-**Archives**
+**Archives & APKs**
 - Open and extract zip, jar, 7z, tar, tar.gz, tar.bz2, tar.xz, tar.zst, rar, iso, cab, cpio, deb, rpm, lzh, arj, zipx, split 7z/rar/zip sets, and single-file `.gz`, `.bz2`, `.xz`, `.zst`, `.lz4`
 - Password-protected zip (AES-256), 7z, and RAR5 files
-- Create AES-256 zip, 7z, tar, tar.gz, tar.bz2, tar.xz, tar.zst, and single-file `.gz`/`.bz2`/`.xz` archives with Store/Fast/Normal/Maximum compression levels
+- Create AES-256 encrypted **zip and 7z** archives (random salt & IV), split-volume archives (`.001`/`.002`…), tar, tar.gz, tar.bz2, tar.xz, tar.zst, and single-file `.gz`/`.bz2`/`.xz` with Store/Fast/Normal/Maximum compression levels
 - Add, rename, and delete files inside zip archives; test archives for errors; pick zip filename encodings (UTF-8, CP437, GBK, Shift-JIS, Windows-1251, ISO-8859-1)
+- Install split APK bundles (`.apks`, `.xapk`, `.apkm`) with Android's `PackageInstaller`
 
 **Built-in tools**
 - Text editor with search; the previous version is kept as a `.bak` file when you save
 - SQLite database viewer, which works on a copy so the original is never changed
-- File details: permissions, owner, SELinux label, MD5 and SHA-256
+- File details: permissions, owner, SELinux label, MD5, SHA-1, SHA-256, SHA-512, and constant-time **Verify hash**
 
-**Network shares**
-- Windows and Samba shares (SMB 2 and 3), encrypted when the server offers it
-- Logins with a user name are signed, so nobody on the network can alter what you see
+**Network locations**
+- Nautilus/Nemo-style **Network** section in the sidebar with eject/disconnect controls and a full-screen **Connect to server** form (with **Test** connection)
+- **SMB 2/3** (Windows and Samba shares), encrypted when the server offers it, with signed logins
+- **SFTP** with Password, encrypted Private key, Key + Password, and 2FA / keyboard-interactive prompts, plus strict TOFU SSH host-key verification
+- **FTP / FTPS** (explicit and implicit TLS) with platform CA certificate chain and hostname verification
+- **WebDAV / WebDAV (HTTPS)** with Basic auth or Bearer token
+- Plain FTP and HTTP WebDAV show a clear unencrypted warning banner
 
 **Looks**
 - 26 themes, among them the cyan *mkodekar Originals* collection
 - Make your own theme from five colours
+- Dialogs and full-screen pages follow your active theme's surface, border, and corner radius tokens
 
 ## Privacy and safety
 
-- No ads, no analytics, no account. The app only goes online for network shares you add.
-- Saved share passwords are sealed with an AES-256 key that never leaves the Android Keystore.
+- No ads, no analytics, no account. The app only goes online for network servers you add.
+- All saved credentials — passwords, SSH private keys, key passphrases, and WebDAV tokens — are sealed with an AES-256-GCM key that never leaves the Android Keystore.
+- SSH host keys are verified with trust-on-first-use and refuse changed keys.
+- FTPS and WebDAV HTTPS validate the server's CA certificate chain and hostname against Android's trust store.
 - App data stays out of cloud backups and device transfers.
 - Root saves to system files swap in the whole new file at once, so a cut-off save can't leave a
   half-written file behind.
 - Files other apps send are opened read-only; only your own home screen shortcuts open them for editing.
 - Archives stop unpacking before they would fill your phone, and limit memory when reading compressed headers.
-- ZIP passwords use AES-256 encryption.
+- ZIP and 7z passwords use AES-256 encryption.
 
 ## Requirements
 

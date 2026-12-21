@@ -25,12 +25,19 @@ The first run creates your signing key in `~/RootFiles-signing/`. Back it up wit
 
 ## 3. GitHub release
 
-On <https://github.com/revdfdev/RootFiles/releases>, create a release from the tag `v1.0.0` and
-attach `dist/root-files-1.0.0-release.apk`. Keep "release" in the file name.
+On <https://github.com/revdfdev/RootFiles/releases>, create a release from the tag `v1.3.0` and
+attach `dist/root-files-1.3.0-release.apk` (universal) plus the per-ABI APKs
+(`dist/root-files-1.3.0-<abi>-release.apk`). Keep "release" in the file names.
 
 Never replace an APK on a published release, even minutes later: stores may already have it. Fix it with a new version.
 
-## 4. ShizuStore
+## 4. Zapstore
+
+Zapstore reads `zapstore.yaml`, `fastlane/metadata/android/en-US/`, and the signed APKs from the
+GitHub release. After step 3, publish the new release with the `zapstore` CLI using your release
+signing key (and confirm `zapstore.yaml` points to `https://github.com/revdfdev/RootFiles`).
+
+## 5. ShizuStore
 
 ShizuStore lists what is in [awesome-shizuku](https://github.com/timschneeb/awesome-shizuku) and
 downloads the app from your GitHub release. After step 3, send a pull request adding this line to

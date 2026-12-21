@@ -1,1 +1,1 @@
-Tabbed file manager that reaches every folder: root, Shizuku, archives, SMB
+Tabbed file manager: root, Shizuku, SFTP, FTP, WebDAV, SMB, Trash, 7z

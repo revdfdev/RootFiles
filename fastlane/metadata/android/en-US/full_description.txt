@@ -10,34 +10,42 @@ Root Files is a tabbed file manager that goes as deep into your phone as you let
 <b>Work quickly</b>
 <ul>
 <li>Tabs that remember where you were; detailed, simple and icon views</li>
-<li>Copy, move, rename, delete and share; select many items at once; long jobs keep running in the background</li>
+<li>Copy, move, rename, delete and share; select many items at once</li>
+<li>Freedesktop.org Trash screen (.Trash/files and .trashinfo) with restore, permanent delete and empty actions</li>
+<li>Sequential background job queue with notification cancel, job count, completion alerts and reopenable progress</li>
 <li>Find files by name with * and ? wildcards; sort for every folder, one tab or one folder</li>
 <li>Saved places, home screen shortcuts and "copy location"</li>
 </ul>
 
-<b>Archives</b>
+<b>Archives and split APKs</b>
 <ul>
 <li>Open and extract zip, jar, 7z, tar, tar.gz, tar.bz2, tar.xz, tar.zst, rar, iso, cab, cpio, deb, rpm, lzh, arj, zipx, split 7z/rar/zip sets, and .gz/.bz2/.xz/.zst/.lz4</li>
 <li>Password-protected zip (AES-256), 7z, and RAR5 files</li>
-<li>Create AES-256 zip, 7z, tar, tar.gz, tar.bz2, tar.xz, tar.zst, and .gz/.bz2/.xz with compression levels</li>
+<li>Create AES-256 encrypted zip and 7z archives, split-volume archives (.001/.002), tar, tar.gz, tar.bz2, tar.xz, tar.zst, and .gz/.bz2/.xz with compression levels</li>
 <li>Add, rename, and delete files inside zip archives; test archives and pick zip filename encodings</li>
+<li>Install split APK bundles (.apks, .xapk, .apkm) via PackageInstaller</li>
 </ul>
 
 <b>Built-in tools</b>
 <ul>
 <li>Text editor with search; the previous version is kept as a .bak file</li>
 <li>SQLite database viewer that works on a copy, so the original is never changed</li>
-<li>File details: permissions, owner, SELinux label, MD5 and SHA-256</li>
+<li>File details: permissions, owner, SELinux label, MD5, SHA-1, SHA-256, SHA-512 and constant-time Verify hash</li>
 </ul>
 
-<b>Network shares</b>
+<b>Network locations</b>
 <ul>
-<li>Windows and Samba shares (SMB 2 and 3), encrypted when the server offers it, with signed logins</li>
-<li>Saved passwords sealed with an AES-256 key in the Android Keystore</li>
+<li>Unified Network section in the sidebar with eject/disconnect controls and a full-screen Connect to server form with Test connection</li>
+<li>SMB 2/3 (Windows and Samba shares), encrypted when offered, with signed logins</li>
+<li>SFTP with Password, encrypted Private key, Key + Password, and 2FA/interactive prompts, plus strict TOFU SSH host-key verification</li>
+<li>FTP/FTPS (explicit and implicit TLS) with strict CA certificate and hostname validation</li>
+<li>WebDAV / WebDAV (HTTPS) with Basic auth or Bearer token</li>
 </ul>
 
 <b>Careful with your data</b>
 <ul>
+<li>Saved passwords, SSH private keys, passphrases and tokens are sealed with an AES-256-GCM key in the Android Keystore</li>
+<li>Plain FTP and HTTP WebDAV display an unencrypted warning banner</li>
 <li>Root saves to system files swap in the whole file at once, so a cut-off save can't leave them half-written</li>
 <li>Files other apps send are opened read-only; only your own home screen shortcuts open them for editing</li>
 <li>Archives stop unpacking before they fill your phone</li>
@@ -46,7 +54,7 @@ Root Files is a tabbed file manager that goes as deep into your phone as you let
 
 <b>Your look</b>
 <ul>
-<li>26 themes, or make your own from five colours</li>
+<li>26 themes, or make your own from five colours; dialogs and screens follow your active theme</li>
 </ul>
 
 Needs Android 11 or later. Root and Shizuku are optional. Root access can damage a system, so keep backups.

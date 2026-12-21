@@ -1,7 +1,7 @@
 # IzzyOnDroid Inclusion Request
 
 Submit this as a new issue at <https://codeberg.org/IzzyOnDroid/repo/issues> **after** publishing
-the `v1.0.0` GitHub release with `root-files-1.0.0-release.apk` attached.
+the `v1.3.0` GitHub release with the signed APKs attached.
 
 ---
 
@@ -20,11 +20,11 @@ the `v1.0.0` GitHub release with `root-files-1.0.0-release.apk` attached.
 
 ### Description
 
-A simple, tabbed file manager for Android with optional root and Shizuku access, archive browsing/extraction (zip, tar, 7z, rar via libarchive), SMB 2/3 network shares, built-in text editor and SQLite viewer, and custom themes.
+A tabbed file manager for Android with optional root and Shizuku access, SMB 2/3, SFTP (password, private key, key+password, 2FA/interactive), FTP/FTPS, WebDAV/HTTPS, freedesktop.org Trash, archive browsing/creation (including AES-256 7z and split volumes), split APK installer, text editor, SQLite viewer, checksum verification, and custom themes.
 
 ### Compliance Notes
 
 - **FOSS only:** All dependencies are open source (no ads, no trackers, no proprietary SDKs or Play Services).
 - **DependencyInfoBlock:** Disabled (`dependenciesInfo { includeInApk = false; includeInBundle = false }`).
-- **APK:** Release-signed universal APK (`root-files-<version>-release.apk`), ~19 MB, `minSdk 30`, `targetSdk 35`, `zipalign` verified, non-debuggable.
+- **APK:** Release-signed per-ABI APKs (`root-files-<version>-arm64-v8a-release.apk`, `armeabi-v7a`, `x86`, `x86_64`, **26–27 MB** each — under the 30 MB cap) plus universal APK (`root-files-<version>-release.apk`, ~32 MB). `minSdk 30`, `targetSdk 35`, non-debuggable.
 - **Reproducible Builds:** An F-Droid recipe is included at `release/fdroid/io.github.revdfdev.rootfiles.yml` for verification.
