@@ -299,30 +299,44 @@ class FileActions(private val activity: MainActivity) {
         val (passField, passEdit) = Dialogs.field(activity, "Password (optional, AES-256)", "")
         passEdit.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
 
+        val splitLabels = listOf("No split", "10 MB", "50 MB", "100 MB", "500 MB", "1 GB")
+        val splitSizes = longArrayOf(0L, 10L * 1024 * 1024, 50L * 1024 * 1024, 100L * 1024 * 1024, 500L * 1024 * 1024, 1024L * 1024 * 1024)
+        val splitLabel = TextView(activity).apply {
+            text = "Split into volumes"
+            setPadding(pad, activity.dp(12), pad, activity.dp(4))
+        }
+        val splitSpinner = android.widget.Spinner(activity).apply {
+            setPadding(pad, 0, pad, 0)
+            adapter = android.widget.ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, splitLabels)
+        }
+
+        fun supportsPassword(kind: Transfer.Pack) = kind == Transfer.Pack.ZIP || kind == Transfer.Pack.SEVEN_Z
+
         var currentKind = kinds[formatSpinner.selectedItemPosition]
-        passField.visibility = if (currentKind == Transfer.Pack.ZIP) android.view.View.VISIBLE else android.view.View.GONE
+        passField.visibility = if (supportsPassword(currentKind)) android.view.View.VISIBLE else android.view.View.GONE
         formatSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, pos: Int, id: Long) {
                 val next = kinds[pos]
                 val base = stripKnownEnding(edit.text.toString().trim())
                 if (base.isNotEmpty()) edit.setText(base + next.ending)
                 currentKind = next
-                passField.visibility = if (next == Transfer.Pack.ZIP) android.view.View.VISIBLE else android.view.View.GONE
+                passField.visibility = if (supportsPassword(next)) android.view.View.VISIBLE else android.view.View.GONE
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
 
-        val body = Dialogs.column(activity, field, formatLabel, formatSpinner, levelLabel, levelSpinner, passField)
+        val body = Dialogs.column(activity, field, formatLabel, formatSpinner, levelLabel, levelSpinner, splitLabel, splitSpinner, passField)
         Dialogs.builder(activity)
             .setTitle("Create archive")
             .setView(android.widget.ScrollView(activity).apply { addView(body) })
             .setPositiveButton("Compress") { _, _ ->
                 val kind = kinds[formatSpinner.selectedItemPosition]
                 val level = levels[levelSpinner.selectedItemPosition]
-                val pass = passEdit.text?.takeIf { kind == Transfer.Pack.ZIP && it.isNotEmpty() }?.let { editable ->
+                val splitBytes = splitSizes[splitSpinner.selectedItemPosition]
+                val pass = passEdit.text?.takeIf { supportsPassword(kind) && it.isNotEmpty() }?.let { editable ->
                     CharArray(editable.length) { i -> editable[i] }.also { editable.clear() }
                 }
-                pack(entries, folder, edit.text.toString(), kind, level, pass)
+                pack(entries, folder, edit.text.toString(), kind, level, pass, splitBytes)
             }
             .setNegativeButton("Cancel") { _, _ -> passEdit.text?.clear() }
             .setOnCancelListener { passEdit.text?.clear() }
@@ -344,6 +358,7 @@ class FileActions(private val activity: MainActivity) {
         kind: Transfer.Pack,
         level: Transfer.Level,
         password: CharArray?,
+        splitBytes: Long = 0L,
     ) {
         var base = stripKnownEnding(entered.trim())
         if (!base.endsWith("/")) base = base.substringAfterLast('/')
@@ -361,13 +376,13 @@ class FileActions(private val activity: MainActivity) {
                         .setTitle("Name already used")
                         .setMessage("Replace the $name that is already there?")
                         .setPositiveButton("OK") { _, _ ->
-                            Transfer.archive(entries, target, kind, overwrite = true, level = level, password = password)
+                            Transfer.archive(entries, target, kind, overwrite = true, level = level, password = password, splitBytes = splitBytes)
                         }
                         .setNegativeButton("Cancel") { _, _ -> password?.fill('\u0000') }
                         .setOnCancelListener { password?.fill('\u0000') }
                         .show()
                 } else {
-                    Transfer.archive(entries, target, kind, level = level, password = password)
+                    Transfer.archive(entries, target, kind, level = level, password = password, splitBytes = splitBytes)
                 }
             }
         }

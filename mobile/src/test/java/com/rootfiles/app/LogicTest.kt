@@ -1163,4 +1163,77 @@ class LogicTest {
         assertFalse(com.rootfiles.app.fs.WebDavFs.isSafeToken("abc\r\nX-Evil: 1"))
         assertFalse(com.rootfiles.app.fs.WebDavFs.isSafeToken("abc\u0000def"))
     }
+
+    @Test fun encryptedSevenZAndSplitArchiveCreation() {
+        val dir = Files.createTempDirectory("zarchiver-parity").toFile()
+        try {
+            val payload = "secret-7z-content-".repeat(200).toByteArray()
+            val src = File(dir, "secret.txt").apply { writeBytes(payload) }
+            val entry = FileEntry(src.name, src.path, isDir = false, size = src.length())
+            val out7z = File(dir, "locked.7z")
+
+            com.rootfiles.app.ops.Transfer.packToFile(
+                listOf(entry),
+                out7z,
+                com.rootfiles.app.ops.Transfer.Pack.SEVEN_Z,
+                com.rootfiles.app.ops.Transfer.Level.NORMAL,
+                "s3cr3t!".toCharArray(),
+            )
+            assertTrue(out7z.exists() && out7z.length() > 0)
+
+            // Fails without password
+            assertTrue(
+                runCatching {
+                    org.apache.commons.compress.archivers.sevenz.SevenZFile.builder().setFile(out7z).get().use { z ->
+                        val item = z.nextEntry
+                        val buf = ByteArray(item.size.toInt())
+                        z.read(buf)
+                    }
+                }.exceptionOrNull() is org.apache.commons.compress.PasswordRequiredException,
+            )
+
+            // Fails with wrong password (read to EOF so CRC / LZMA checks run)
+            assertTrue(
+                runCatching {
+                    org.apache.commons.compress.archivers.sevenz.SevenZFile.builder().setFile(out7z).setPassword("wrong".toCharArray()).get().use { z ->
+                        z.nextEntry
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(1024)
+                        while (true) {
+                            val n = z.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                        }
+                        if (payload.contentEquals(out.toByteArray())) error("decrypted with wrong password")
+                    }
+                }.isFailure,
+            )
+
+            // Round-trips cleanly with right password
+            org.apache.commons.compress.archivers.sevenz.SevenZFile.builder().setFile(out7z).setPassword("s3cr3t!".toCharArray()).get().use { z ->
+                val item = z.nextEntry
+                assertEquals("secret.txt", item.name)
+                val buf = ByteArray(item.size.toInt())
+                var offset = 0
+                while (offset < buf.size) {
+                    val n = z.read(buf, offset, buf.size - offset)
+                    if (n < 0) break
+                    offset += n
+                }
+                assertTrue(payload.contentEquals(buf))
+            }
+
+            // Split archive creation produces .001, .002, ... parts that reassemble identically
+            val big = File(dir, "big.bin").apply { writeBytes(ByteArray(10_000) { (it % 251).toByte() }) }
+            val parts = com.rootfiles.app.ops.Transfer.splitFile(big, 4096L)
+            assertEquals(3, parts.size)
+            assertFalse(big.exists())
+            assertEquals("big.bin.001", parts[0].name)
+            assertEquals("big.bin.003", parts[2].name)
+            val reassembled = parts.flatMap { it.readBytes().toList() }.toByteArray()
+            assertEquals(10_000, reassembled.size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

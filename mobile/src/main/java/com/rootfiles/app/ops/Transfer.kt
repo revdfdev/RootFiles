@@ -10,6 +10,7 @@ import com.rootfiles.app.fs.Paths
 import com.rootfiles.app.shell.Root
 import com.rootfiles.app.shell.quote
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZCrypto
 import org.apache.commons.compress.archivers.sevenz.SevenZMethod
 import org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
@@ -309,20 +310,69 @@ object Transfer {
         level: Level = Level.NORMAL,
         password: CharArray? = null,
         job: Job? = null,
+        splitBytes: Long = 0L,
     ) {
+        val encrypted = password != null && password.isNotEmpty()
         if (kind == Pack.SEVEN_Z) {
             SevenZOutputFile(outFile).use { seven ->
-                when (level) {
-                    Level.STORE -> seven.setContentCompression(SevenZMethod.COPY)
-                    Level.FAST -> seven.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(1))))
-                    Level.NORMAL -> seven.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(4))))
-                    Level.MAXIMUM -> seven.setContentMethods(listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(6))))
+                val compression = when (level) {
+                    Level.STORE -> SevenZMethodConfiguration(SevenZMethod.COPY)
+                    Level.FAST -> SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(1))
+                    Level.NORMAL -> SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(4))
+                    Level.MAXIMUM -> SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(6))
                 }
+                val methods = if (encrypted) {
+                    listOf(SevenZCrypto.aes256(password), compression)
+                } else {
+                    listOf(compression)
+                }
+                seven.setContentMethods(methods)
                 sources.forEach { addSevenZ(job, seven, it, it.name, 0) }
             }
-            return
+        } else {
+            outFile.outputStream().buffered().use { packToStream(sources, it, kind, level, password, job) }
         }
-        outFile.outputStream().buffered().use { packToStream(sources, it, kind, level, password, job) }
+        if (splitBytes > 0L && outFile.length() > splitBytes) {
+            splitFile(outFile, splitBytes)
+        }
+    }
+
+    /** Splits [file] into `<file>.001`, `<file>.002`, ... and removes the unsplit file. */
+    internal fun splitFile(file: File, partSize: Long): List<File> {
+        require(partSize > 0L) { "partSize must be positive" }
+        val parts = mutableListOf<File>()
+        val buf = ByteArray(64 * 1024)
+        var index = 1
+        try {
+            file.inputStream().buffered().use { input ->
+                var remaining = partSize
+                var out: OutputStream? = null
+                while (true) {
+                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                    val n = input.read(buf, 0, toRead)
+                    if (n < 0) break
+                    if (out == null) {
+                        val part = File(file.parentFile, "${file.name}.${index.toString().padStart(3, '0')}")
+                        parts.add(part)
+                        out = part.outputStream().buffered()
+                    }
+                    out.write(buf, 0, n)
+                    remaining -= n
+                    if (remaining == 0L) {
+                        out.close()
+                        out = null
+                        remaining = partSize
+                        index++
+                    }
+                }
+                out?.close()
+            }
+            file.delete()
+            return parts
+        } catch (e: IOException) {
+            parts.forEach { it.delete() }
+            throw e
+        }
     }
 
     private fun packToStream(
@@ -402,6 +452,7 @@ object Transfer {
         overwrite: Boolean = false,
         level: Level = Level.NORMAL,
         password: CharArray? = null,
+        splitBytes: Long = 0L,
     ): Job {
         val name = Paths.name(target)
         return Operations.start("Creating $name", "Archive") { job ->
@@ -415,6 +466,55 @@ object Transfer {
             if (old != null && (!overwrite || old.isDir)) throw IOException("$name already exists")
             if (sources.any { it.path == target }) throw IOException("An archive can't be packed into itself")
             sources.forEach { measure(job, it, 0) }
+            if (splitBytes > 0L) {
+                val dir = File(com.rootfiles.app.App.instance.cacheDir, "archives").apply { mkdirs() }
+                val temp = File(dir, "split-${System.nanoTime()}-${name}")
+                var parts: List<File> = emptyList()
+                val writtenDests = mutableListOf<String>()
+                var splitDone = false
+                try {
+                    packToFile(sources, temp, kind, level, password, job, splitBytes)
+                    parts = if (temp.exists()) {
+                        listOf(temp)
+                    } else {
+                        dir.listFiles { f -> f.name.startsWith("${temp.name}.") }?.sortedBy { it.name }.orEmpty()
+                    }
+                    val outNames = parts.indices.map { idx ->
+                        if (temp.exists()) name else "$name.${(idx + 1).toString().padStart(3, '0')}"
+                    }
+                    if (!overwrite) {
+                        outNames.firstOrNull { to.stat(Paths.child(folder, it)) != null }?.let {
+                            throw IOException("$it already exists")
+                        }
+                    }
+                    parts.forEachIndexed { idx, partFile ->
+                        val dest = Paths.child(folder, outNames[idx])
+                        val staging = dest + PART
+                        if (to.stat(staging)?.isLink == true) throw IOException("Refusing to write through a link")
+                        try {
+                            partFile.inputStream().buffered().use { input -> to.write(staging).use { input.copyTo(it) } }
+                            if (overwrite && !Paths.isLocal(dest) && to.stat(dest) != null) to.delete(dest)
+                            to.rename(staging, dest)
+                            writtenDests.add(dest)
+                        } catch (e: IOException) {
+                            runCatching { if (to.stat(staging) != null) to.delete(staging) }
+                            throw e
+                        }
+                    }
+                    splitDone = true
+                    job.resultFolder = folder
+                } finally {
+                    password?.fill('\u0000')
+                    temp.delete()
+                    parts.forEach { it.delete() }
+                    if (!splitDone) {
+                        writtenDests.forEach { dest ->
+                            runCatching { if (to.stat(dest) != null) to.delete(dest) }
+                        }
+                    }
+                }
+                return@start
+            }
             val part = target + PART
             if (to.stat(part)?.isLink == true) throw IOException("Refusing to write through a link")
             var done = false
