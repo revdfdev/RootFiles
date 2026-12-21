@@ -20,6 +20,7 @@ class TrashActivity : PageActivity() {
     private lateinit var views: ActivityTrashBinding
     private var items = emptyList<TrashItem>()
     private var changed = false
+    private var busy = false
     private val adapter = Adapter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,24 +31,14 @@ class TrashActivity : PageActivity() {
         views.list.adapter = adapter
         views.retry.setOnClickListener { load() }
         views.emptyAll.setOnClickListener {
+            if (busy || items.isEmpty()) return@setOnClickListener
             Dialogs.confirm(
                 this,
                 "Empty Trash",
                 "Permanently delete all ${items.size} items in Trash?",
                 yes = "Empty Trash",
             ) {
-                background({ Trash.empty() }) { res ->
-                    if (isFinishing || isDestroyed) return@background
-                    res.fold(
-                        {
-                            changed = true
-                            setResult(RESULT_OK)
-                            toast("Trash emptied")
-                            load()
-                        },
-                        { err -> Dialogs.message(this, "Couldn't empty Trash", err.message ?: "Failed") },
-                    )
-                }
+                runAction("Couldn't empty Trash", "Trash emptied") { Trash.empty() }
             }
         }
         load()
@@ -90,6 +81,26 @@ class TrashActivity : PageActivity() {
         }
     }
 
+    private fun runAction(errorTitle: String, doneMessage: String, work: () -> Unit) {
+        if (busy) return
+        busy = true
+        views.emptyAll.isEnabled = false
+        background(work) { res ->
+            busy = false
+            views.emptyAll.isEnabled = true
+            if (isFinishing || isDestroyed) return@background
+            res.fold(
+                {
+                    changed = true
+                    setResult(RESULT_OK)
+                    toast(doneMessage)
+                    load()
+                },
+                { err -> Dialogs.message(this, errorTitle, err.message ?: "Failed") },
+            )
+        }
+    }
+
     override fun finish() {
         if (changed) setResult(RESULT_OK)
         super.finish()
@@ -109,8 +120,7 @@ class TrashActivity : PageActivity() {
             row.name.text = item.name
             row.path.text = item.originalPath
             row.date.text = item.deletedAt.replace('T', ' ')
-            val isDir = item.file.isDirectory
-            if (isDir) {
+            if (item.isDir) {
                 row.icon.setImageResource(R.drawable.ft_folder)
                 ImageViewCompat.setImageTintList(row.icon, ColorStateList.valueOf(Icons.folderColour(row.icon.context)))
             } else {
@@ -118,38 +128,17 @@ class TrashActivity : PageActivity() {
                 row.icon.setImageResource(FileType.of(FileEntry(item.name, item.file.absolutePath, false)).icon)
             }
             row.restore.setOnClickListener {
-                background({ Trash.restore(item) }) { res ->
-                    if (isFinishing || isDestroyed) return@background
-                    res.fold(
-                        {
-                            changed = true
-                            setResult(RESULT_OK)
-                            toast("Restored ${item.name}")
-                            load()
-                        },
-                        { err -> Dialogs.message(this@TrashActivity, "Couldn't restore", err.message ?: "Failed") },
-                    )
-                }
+                runAction("Couldn't restore", "Restored ${item.name}") { Trash.restore(item) }
             }
             row.delete.setOnClickListener {
+                if (busy) return@setOnClickListener
                 Dialogs.confirm(
                     this@TrashActivity,
                     "Delete permanently",
                     "Delete \"${item.name}\" for good?",
                     yes = "Delete",
                 ) {
-                    background({ Trash.deletePermanently(item) }) { res ->
-                        if (isFinishing || isDestroyed) return@background
-                        res.fold(
-                            {
-                                changed = true
-                                setResult(RESULT_OK)
-                                toast("Deleted ${item.name}")
-                                load()
-                            },
-                            { err -> Dialogs.message(this@TrashActivity, "Couldn't delete", err.message ?: "Failed") },
-                        )
-                    }
+                    runAction("Couldn't delete", "Deleted ${item.name}") { Trash.deletePermanently(item) }
                 }
             }
         }

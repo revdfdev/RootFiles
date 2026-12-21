@@ -14,6 +14,7 @@ data class TrashItem(
     val deletedAt: String,
     val file: File,
     val infoFile: File,
+    val isDir: Boolean = false,
 )
 
 /**
@@ -93,7 +94,7 @@ object Trash {
             throw IOException("Could not move ${src.name} to Trash")
         }
         val (_, date) = parseTrashInfo(info.readText(Charsets.UTF_8)) ?: (src.absolutePath to "")
-        return TrashItem(id, src.name, src.absolutePath, date, dest, info)
+        return TrashItem(id, src.name, src.absolutePath, date, dest, info, isDir = dest.isDirectory)
     }
 
     private fun uniqueId(filesDir: File, infoDir: File, baseName: String): String {
@@ -124,7 +125,7 @@ object Trash {
                 if (!data.exists() && !java.nio.file.Files.isSymbolicLink(data.toPath())) return@mapNotNull null
                 val parsed = runCatching { parseTrashInfo(info.readText(Charsets.UTF_8)) }.getOrNull() ?: return@mapNotNull null
                 val (orig, date) = parsed
-                TrashItem(id, Paths.name(orig), orig, date, data, info)
+                TrashItem(id, Paths.name(orig), orig, date, data, info, isDir = data.isDirectory)
             }
             .sortedByDescending { it.deletedAt }
     }
