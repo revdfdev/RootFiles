@@ -55,7 +55,14 @@ fun Context.copyText(text: String) {
 }
 
 object Dialogs {
-    fun builder(context: Context) = MaterialAlertDialogBuilder(context)
+    fun builder(context: Context): MaterialAlertDialogBuilder {
+        val bg = ContextCompat.getDrawable(context, R.drawable.bg_dialog)
+        return MaterialAlertDialogBuilder(context).apply {
+            if (bg != null) {
+                setBackground(android.graphics.drawable.InsetDrawable(bg, context.dp(16), context.dp(16), context.dp(16), context.dp(16)))
+            }
+        }
+    }
 
     fun message(context: Context, title: String, text: String) {
         builder(context).setTitle(title).setMessage(text).setPositiveButton("OK", null).show()
