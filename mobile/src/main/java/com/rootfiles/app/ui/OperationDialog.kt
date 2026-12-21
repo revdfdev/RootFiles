@@ -30,7 +30,10 @@ class OperationWatcher(
     private var asking: Question? = null
     private var question: AlertDialog? = null
 
-    fun start() = Operations.addListener(this)
+    fun start() {
+        Operations.uiVisible = true
+        Operations.addListener(this)
+    }
 
     fun showAll() {
         hidden.clear()
@@ -38,6 +41,7 @@ class OperationWatcher(
     }
 
     fun stop() {
+        Operations.uiVisible = false
         Operations.removeListener(this)
         closeProgress()
         question?.setOnDismissListener(null)

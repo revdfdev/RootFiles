@@ -109,6 +109,9 @@ object Operations {
     /** Set by the app: starts the foreground service while anything runs. */
     var onBusy: (() -> Unit)? = null
 
+    /** True while an Activity's OperationWatcher is attached and showing results directly. */
+    @Volatile var uiVisible = false
+
     fun jobs(): List<Job> = synchronized(running) { running.toList() }
 
     fun addListener(listener: Listener) {
