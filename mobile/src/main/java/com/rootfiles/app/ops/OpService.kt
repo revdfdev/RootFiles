@@ -22,6 +22,11 @@ class OpService : Service(), Operations.Listener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            val jobId = intent.getLongExtra(EXTRA_JOB_ID, -1L)
+            Operations.jobs().firstOrNull { !it.finished && it.id == jobId }?.cancel()
+            Operations.changed()
+        }
         ServiceCompat.startForeground(this, ID, notification(Operations.jobs()), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         if (wakeLock == null) {
             wakeLock = getSystemService(PowerManager::class.java)
@@ -48,20 +53,40 @@ class OpService : Service(), Operations.Listener {
     }
 
     private fun notification(jobs: List<Job>): Notification {
-        val first = jobs.firstOrNull { !it.finished }
+        val active = jobs.filterNot { it.finished }
+        val first = active.firstOrNull()
+        val extra = (active.size - 1).coerceAtLeast(0)
+        val title = when {
+            first == null -> "Working…"
+            extra > 0 -> "${first.title} (+$extra more)"
+            else -> first.title
+        }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL)
+        val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_copy)
-            .setContentTitle(first?.title ?: "Working…")
+            .setContentTitle(title)
             .setContentText(if (first?.question != null) "Waiting for your answer" else first?.current.orEmpty())
             .setProgress(1000, ((first?.fraction ?: 0f) * 1000).toInt(), first == null)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .build()
+        if (first != null) {
+            val cancelIntent = Intent(this, OpService::class.java)
+                .setAction(ACTION_CANCEL)
+                .setPackage(packageName)
+                .putExtra(EXTRA_JOB_ID, first.id)
+            val cancelPi = PendingIntent.getService(
+                this,
+                first.id.toInt(),
+                cancelIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(R.drawable.ic_close, "Cancel", cancelPi)
+        }
+        return builder.build()
     }
 
     override fun onDestroy() {
@@ -74,6 +99,8 @@ class OpService : Service(), Operations.Listener {
         const val CHANNEL = "operations"
         private const val ID = 1
         private const val WAKE_LIMIT = 6 * 60 * 60 * 1000L
+        private const val ACTION_CANCEL = "com.rootfiles.app.CANCEL_OP"
+        private const val EXTRA_JOB_ID = "job_id"
 
         fun start(context: Context) {
             try {
