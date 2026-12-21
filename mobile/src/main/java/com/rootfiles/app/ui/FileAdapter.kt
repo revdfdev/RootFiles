@@ -2,6 +2,8 @@ package com.rootfiles.app.ui
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.util.LruCache
 import android.view.LayoutInflater
 import android.view.View
@@ -16,6 +18,7 @@ import com.rootfiles.app.fs.FileEntry
 import com.rootfiles.app.fs.Format
 import com.rootfiles.app.fs.Paths
 import com.rootfiles.app.theme.dp
+import java.util.concurrent.Executors
 
 class FileAdapter(private val tab: Tab, private val events: Events) : RecyclerView.Adapter<FileAdapter.Holder>() {
     interface Events {
@@ -72,8 +75,15 @@ class FileAdapter(private val tab: Tab, private val events: Events) : RecyclerVi
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val entry = tab.entries[position]
         holder.itemView.isActivated = entry.path in tab.selected && !entry.isParent
+        holder.name.tag = entry.path
         holder.name.text = if (entry.isDir && !entry.isParent && isPackageParent(Paths.parent(entry.path))) {
-            packageDisplayName(entry.name, appLabel(holder.itemView.context, entry.name))
+            val cached = labelCache.get(entry.name)
+            if (cached != null) {
+                packageDisplayName(entry.name, cached.ifEmpty { null })
+            } else {
+                resolveAppLabelAsync(holder.itemView.context.applicationContext, entry.name, entry.path, holder.name)
+                entry.name
+            }
         } else {
             entry.name
         }
@@ -102,20 +112,30 @@ class FileAdapter(private val tab: Tab, private val events: Events) : RecyclerVi
         view.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun appLabel(context: Context, packageName: String): String? {
-        labelCache.get(packageName)?.let { return it.ifEmpty { null } }
-        val label = try {
-            val pm = context.packageManager
-            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-        } catch (_: PackageManager.NameNotFoundException) {
-            ""
+    private fun resolveAppLabelAsync(context: Context, packageName: String, expectedPath: String, target: TextView) {
+        if (!pendingLabels.add(packageName)) return
+        labelExecutor.execute {
+            val label = try {
+                val pm = context.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+            } catch (_: PackageManager.NameNotFoundException) {
+                ""
+            }
+            labelCache.put(packageName, label)
+            pendingLabels.remove(packageName)
+            mainHandler.post {
+                if (target.tag == expectedPath) {
+                    target.text = packageDisplayName(packageName, label.ifEmpty { null })
+                }
+            }
         }
-        labelCache.put(packageName, label)
-        return label.ifEmpty { null }
     }
 
     companion object {
         private val labelCache = LruCache<String, String>(512)
+        private val pendingLabels = java.util.Collections.synchronizedSet(HashSet<String>())
+        private val labelExecutor by lazy { Executors.newSingleThreadExecutor() }
+        private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
         internal fun isPackageParent(dir: String?): Boolean {
             val lower = dir?.trimEnd('/')?.lowercase() ?: return false
