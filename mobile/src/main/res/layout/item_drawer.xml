@@ -44,4 +44,13 @@
             android:textColor="?android:attr/textColorSecondary"
             android:textSize="12sp" />
     </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/action"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/bg_row"
+        android:padding="10dp"
+        android:scaleType="centerInside"
+        android:visibility="gone" />
 </LinearLayout>

@@ -1,0 +1,5 @@
+- Nemo/Nautilus-style Network section in the sidebar with eject/disconnect buttons.
+- SFTP support with Password, Private key, Key + Password, and 2FA/interactive prompts, plus SSH host-key verification.
+- FTP/FTPS (explicit and implicit TLS) and WebDAV (http/https, Basic and Bearer token) support.
+- All saved credentials, private keys, passphrases, and tokens are sealed with Android Keystore.
+- Performance and UI fixes (async app labels, Shizuku connecting state, archive search menu, root write error reporting).

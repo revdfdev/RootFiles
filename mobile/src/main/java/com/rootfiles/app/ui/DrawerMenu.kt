@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -23,7 +24,16 @@ import com.rootfiles.app.theme.themeDimen
  * the places to go, and a row of buttons for the app itself. [close] runs before any action.
  */
 class DrawerMenu(private val box: LinearLayout, private val close: () -> Unit) {
-    class Item(val name: String, val icon: Int, val detail: String? = null, val run: () -> Unit)
+    class Item(
+        val name: String,
+        val icon: Int,
+        val detail: String? = null,
+        val actionIcon: Int? = null,
+        val actionLabel: String? = null,
+        val onAction: (() -> Unit)? = null,
+        val onLongClick: (() -> Unit)? = null,
+        val run: () -> Unit,
+    )
 
     private val context: Context = box.context
     private val primary = context.themeColor(com.google.android.material.R.attr.colorPrimary)
@@ -141,7 +151,27 @@ class DrawerMenu(private val box: LinearLayout, private val close: () -> Unit) {
                 text = item.detail
                 isVisible = item.detail != null
             }
+            row.findViewById<ImageButton>(R.id.action).apply {
+                val iconRes = item.actionIcon
+                val callback = item.onAction
+                if (iconRes != null && callback != null) {
+                    isVisible = true
+                    setImageResource(iconRes)
+                    ImageViewCompat.setImageTintList(this, ColorStateList.valueOf(soft))
+                    contentDescription = item.actionLabel ?: item.name
+                    setOnClickListener { callback() }
+                } else {
+                    isVisible = false
+                    setOnClickListener(null)
+                }
+            }
             row.onTap(item.run)
+            item.onLongClick?.let { longRun ->
+                row.setOnLongClickListener {
+                    longRun()
+                    true
+                }
+            }
             box.addView(row)
         }
     }

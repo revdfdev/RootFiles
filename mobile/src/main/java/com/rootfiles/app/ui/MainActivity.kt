@@ -12,8 +12,10 @@ import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.TextPaint
+import android.text.TextWatcher
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.view.LayoutInflater
@@ -22,6 +24,10 @@ import android.view.MenuItem
 import android.view.SubMenu
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,6 +47,8 @@ import com.rootfiles.app.R
 import com.rootfiles.app.data.Prefs
 import com.rootfiles.app.data.SafPlace
 import com.rootfiles.app.data.Server
+import com.rootfiles.app.data.ServerProtocol
+import com.rootfiles.app.data.SftpAuth
 import com.rootfiles.app.data.Store
 import com.rootfiles.app.data.TabKind
 import com.rootfiles.app.data.ViewMode
@@ -51,13 +59,19 @@ import com.rootfiles.app.fs.EntryComparator
 import com.rootfiles.app.fs.FileEntry
 import com.rootfiles.app.fs.Format
 import com.rootfiles.app.fs.Fs
+import com.rootfiles.app.fs.FtpFs
+import com.rootfiles.app.fs.HostKeyChanged
+import com.rootfiles.app.fs.HostKeyUnknown
 import com.rootfiles.app.fs.Mount
 import com.rootfiles.app.fs.Mounts
+import com.rootfiles.app.fs.NetworkUri
 import com.rootfiles.app.fs.PasswordRequired
 import com.rootfiles.app.fs.Paths
 import com.rootfiles.app.fs.SafFs
+import com.rootfiles.app.fs.SftpFs
 import com.rootfiles.app.fs.SmbFs
 import com.rootfiles.app.fs.SortOrder
+import com.rootfiles.app.fs.WebDavFs
 import com.rootfiles.app.ops.ArchiveKind
 import com.rootfiles.app.ops.Cancelled
 import com.rootfiles.app.ops.Transfer
@@ -68,6 +82,9 @@ import com.rootfiles.app.theme.ThemeActivity
 import com.rootfiles.app.theme.dp
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class MainActivity : BaseActivity(), FileAdapter.Events {
     private lateinit var views: ActivityMainBinding
@@ -96,6 +113,29 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         if (uri != null) addSafTree(uri)
     }
 
+    private var onKeyPicked: ((String, String) -> Unit)? = null
+    private val pendingAuthLatches = CopyOnWriteArraySet<CountDownLatch>()
+    private val pickKeyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            val content = contentResolver.openInputStream(uri)?.use { stream ->
+                val buf = ByteArray(64 * 1024 + 1)
+                var total = 0
+                while (total < buf.size) {
+                    val read = stream.read(buf, total, buf.size - total)
+                    if (read < 0) break
+                    total += read
+                }
+                if (total > 64 * 1024) throw IOException("Key file is too large (max 64 KB)")
+                String(buf, 0, total, Charsets.UTF_8)
+            } ?: throw IOException("Could not read key file")
+            val label = queryDisplayName(uri) ?: "Key file loaded"
+            onKeyPicked?.invoke(content, label)
+        } catch (e: Exception) {
+            toast(e.message ?: "Could not load key file", true)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         views = ActivityMainBinding.inflate(layoutInflater)
@@ -115,6 +155,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         setupPager()
         setupButtons()
         onBackPressedDispatcher.addCallback(this, back)
+        SftpFs.promptHandler = ::askSftpInteractive
         looks = looks()
         if (savedInstanceState == null) {
             handle(intent)
@@ -315,7 +356,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 { entry ->
                     if (entry.isDir) {
                         val tab = Session.tab
-                        if (tab == null || tab.kind == TabKind.SEARCH || Paths.isSmb(path) != Paths.isSmb(tab.path) || Paths.isSaf(path) != Paths.isSaf(tab.path)) {
+                        if (tab == null || tab.kind == TabKind.SEARCH || Paths.networkScheme(path) != Paths.networkScheme(tab.path) || Paths.networkServerId(path) != Paths.networkServerId(tab.path) || Paths.isSaf(path) != Paths.isSaf(tab.path)) {
                             openTab(if (Paths.isSaf(path)) TabKind.SAF else TabKind.FOLDER, Paths.name(path), path)
                         } else {
                             navigate(tab, path)
@@ -363,13 +404,6 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         if (volumes(usb = true).isNotEmpty()) {
             places.add(DrawerMenu.Item("USB storage", R.drawable.ic_usb) { openVolume(usb = true) })
         }
-        val shares = Store.servers().size
-        val shared = when (shares) {
-            0 -> "Add a Windows or Samba share"
-            1 -> "1 share saved"
-            else -> "$shares shares saved"
-        }
-        places.add(DrawerMenu.Item("Network", R.drawable.ic_server, shared) { servers() })
         val safCount = Store.safPlaces().size
         val safLabel = when (safCount) {
             0 -> "Add a storage provider"
@@ -378,6 +412,30 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
         places.add(DrawerMenu.Item("Other storage", R.drawable.ic_storage, safLabel) { safPlaces() })
         menu.section("Places", places)
+        val networkItems = Store.servers().map { server ->
+            val connected = isServerConnected(server)
+            DrawerMenu.Item(
+                name = server.name,
+                icon = R.drawable.ic_server,
+                detail = if (connected) "Connected · ${server.subtitle}" else server.subtitle,
+                actionIcon = if (connected) R.drawable.ic_eject else null,
+                actionLabel = if (connected) "Disconnect ${server.name}" else null,
+                onAction = if (connected) {
+                    {
+                        background({ disconnectServer(server) }) {
+                            toast("Disconnected ${server.name}")
+                            buildDrawer()
+                        }
+                    }
+                } else null,
+                onLongClick = { serverMenu(server) },
+            ) {
+                openServer(server)
+            }
+        } + DrawerMenu.Item("Connect to server", R.drawable.ic_add, "SMB, SFTP, FTP/FTPS, WebDAV") {
+            newServer()
+        }
+        menu.section("Network", networkItems)
         val saved = Store.bookmarks()
         val shortlist = saved.take(4).map { mark ->
             val icon = if (mark.isDir) R.drawable.ic_bookmark else R.drawable.ic_file
@@ -478,6 +536,14 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 part("//${server?.name ?: "server"}/${pieces.getOrElse(1) { "" }}", at)
                 pieces.drop(2).forEach { at = "$at/$it"; text.append('/'); part(it, at) }
             }
+            Paths.isNetwork(path) -> {
+                val scheme = Paths.networkScheme(path).orEmpty()
+                val pieces = path.removePrefix(scheme).trimEnd('/').split('/')
+                val server = Store.servers().firstOrNull { it.id == pieces[0] }
+                var at = scheme + pieces[0]
+                part(server?.name ?: "server", at)
+                pieces.drop(1).filter { it.isNotEmpty() }.forEach { at = "$at/$it"; text.append('/'); part(it, at) }
+            }
             Paths.isSaf(path) -> {
                 val (id, rel) = Paths.splitSaf(path)
                 val place = Store.safPlaces().firstOrNull { it.id == id }
@@ -572,7 +638,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             true
         }
         item("Reload") {
-            if (Paths.isSmb(tab.path)) SmbFs.forget()
+            Paths.networkServerId(tab.path)?.let { forgetNetwork(it) }
             if (Paths.isSaf(tab.path)) SafFs.forget()
             load(tab)
         }
@@ -581,7 +647,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 run()
                 true
             }
-        if (Paths.isArchive(tab.path) &&
+        if (tab.kind != TabKind.SEARCH &&
+            Paths.isArchive(tab.path) &&
             ArchiveKind.of(Paths.splitArchive(tab.path).first) == ArchiveKind.ZIP
         ) {
             item("Filename encoding") {
@@ -792,6 +859,49 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
 
     // --- Network servers -------------------------------------------------------------
 
+    private fun openServer(server: Server) {
+        val kind = if (server.protocol == ServerProtocol.SMB) TabKind.SMB else TabKind.NET
+        openTab(kind, server.name, server.path)
+    }
+
+    private fun isServerConnected(server: Server): Boolean = when {
+        server.protocol == ServerProtocol.SMB -> SmbFs.isConnected(server.id)
+        server.protocol == ServerProtocol.SFTP -> SftpFs.isConnected(server.id)
+        server.protocol.isFtp -> FtpFs.isConnected(server.id)
+        else -> WebDavFs.isConnected(server.id)
+    }
+
+    private fun disconnectServer(server: Server) = forgetNetwork(server.id)
+
+    private fun forgetNetwork(serverId: String) {
+        SmbFs.forget(serverId)
+        SftpFs.forget(serverId)
+        FtpFs.forget(serverId)
+        WebDavFs.forget(serverId)
+    }
+
+    private fun serverMenu(server: Server) {
+        val choices = mutableListOf(
+            Dialogs.Choice("Open", R.drawable.ic_server) { openServer(server) },
+            Dialogs.Choice("Edit", R.drawable.ic_edit) { editServer(server) },
+        )
+        if (isServerConnected(server)) {
+            choices.add(Dialogs.Choice("Disconnect", R.drawable.ic_eject) {
+                background({ disconnectServer(server) }) {
+                    toast("Disconnected ${server.name}")
+                    buildDrawer()
+                }
+            })
+        }
+        choices.add(Dialogs.Choice("Forget", R.drawable.ic_delete) {
+            Dialogs.confirm(this, "Forget server", "Forget ${server.name}?") {
+                Store.saveServers(Store.servers().filter { it.id != server.id })
+                background({ forgetNetwork(server.id) }) { buildDrawer() }
+            }
+        })
+        Dialogs.choose(this, server.name, choices)
+    }
+
     private fun servers() {
         val saved = Store.servers()
         if (saved.isEmpty()) {
@@ -799,20 +909,11 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             return
         }
         val choices = saved.map { server ->
-            Dialogs.Choice(server.name, R.drawable.ic_server) {
-                Dialogs.builder(this).setTitle(server.name).setMessage("//${server.host}/${server.share}")
-                    .setPositiveButton("Open") { _, _ -> openTab(TabKind.SMB, server.name, server.path) }
-                    .setNeutralButton("Edit") { _, _ -> editServer(server) }
-                    .setNegativeButton("Forget") { _, _ ->
-                        Dialogs.confirm(this, "Forget server", "Forget ${server.name}?") {
-                            Store.saveServers(Store.servers().filter { it.id != server.id })
-                            SmbFs.forget()
-                        }
-                    }
-                    .show()
+            Dialogs.Choice("${server.name} (${server.protocol.label})", R.drawable.ic_server) {
+                serverMenu(server)
             }
-        } + Dialogs.Choice("Add a share", R.drawable.ic_add) { newServer() }
-        Dialogs.choose(this, "Network (SMB)", choices)
+        } + Dialogs.Choice("Connect to server", R.drawable.ic_add) { newServer() }
+        Dialogs.choose(this, "Network", choices)
     }
 
     private fun newServer() = editServer(null)
@@ -885,36 +986,278 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         return uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.ifEmpty { null } ?: "Folder"
     }
 
+    private fun queryDisplayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+        }
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    private fun askSftpInteractive(
+        serverName: String,
+        instructions: String,
+        prompts: List<Pair<String, Boolean>>,
+    ): List<String>? {
+        val latch = CountDownLatch(1)
+        pendingAuthLatches.add(latch)
+        var answers: List<String>? = null
+        runOnUiThread {
+            if (isFinishing || isDestroyed) {
+                latch.countDown()
+                return@runOnUiThread
+            }
+            val viewsList = mutableListOf<View>()
+            val inputs = mutableListOf<com.google.android.material.textfield.TextInputEditText>()
+            if (instructions.isNotBlank()) {
+                viewsList.add(TextView(this).apply { text = instructions })
+            }
+            prompts.forEach { (prompt, echo) ->
+                val (v, input) = Dialogs.field(this, prompt.ifBlank { "Code / response" }, "", password = !echo)
+                viewsList.add(v)
+                inputs.add(input)
+            }
+            val box = Dialogs.column(this, *viewsList.toTypedArray())
+            Dialogs.builder(this)
+                .setTitle("Sign in to $serverName")
+                .setView(android.widget.ScrollView(this).apply { addView(box) })
+                .setPositiveButton("Continue") { _, _ ->
+                    answers = inputs.map { it.text?.toString().orEmpty() }
+                    latch.countDown()
+                }
+                .setNegativeButton("Cancel") { _, _ ->
+                    answers = null
+                    latch.countDown()
+                }
+                .setOnCancelListener {
+                    answers = null
+                    latch.countDown()
+                }
+                .show()
+        }
+        try {
+            if (!latch.await(120, TimeUnit.SECONDS)) return null
+        } finally {
+            pendingAuthLatches.remove(latch)
+        }
+        return answers
+    }
+
+    private fun askHostKey(tab: Tab, error: HostKeyUnknown) {
+        val msg = "First time connecting to ${error.host}.\n\n" +
+            "Algorithm: ${error.algorithm}\nFingerprint:\n${error.fingerprint}\n\n" +
+            "Only trust this key if it matches your server."
+        Dialogs.builder(this)
+            .setTitle("Trust SSH host key?")
+            .setMessage(msg)
+            .setPositiveButton("Trust & connect") { _, _ ->
+                val updated = Store.servers().map {
+                    if (it.id == error.serverId && it.host == error.host) it.copy(hostFingerprint = error.fingerprint) else it
+                }
+                Store.saveServers(updated)
+                background({ forgetNetwork(error.serverId) }) {
+                    if (!isFinishing && !isDestroyed) load(tab)
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                tab.problem = LoadProblem.FAILED
+                tab.message = "SSH host key was not trusted."
+                holders[tab.id]?.show()
+            }
+            .show()
+    }
+
+    override fun onDestroy() {
+        SftpFs.promptHandler = null
+        onKeyPicked = null
+        pendingAuthLatches.forEach { it.countDown() }
+        pendingAuthLatches.clear()
+        super.onDestroy()
+    }
+
     private fun editServer(server: Server?) {
-        val (v1, host) = Dialogs.field(this, "Server (name or IP address)", server?.host.orEmpty())
-        val (v2, share) = Dialogs.field(this, "Share name", server?.share.orEmpty())
-        val (v3, name) = Dialogs.field(this, "Display name (optional)", server?.name.orEmpty())
-        val (v4, user) = Dialogs.field(this, "User (blank for guest)", server?.user.orEmpty())
-        val (v5, password) = Dialogs.field(this, "Password", server?.password.orEmpty(), password = true)
-        val (v6, domain) = Dialogs.field(this, "Domain (optional)", server?.domain.orEmpty())
-        val box = Dialogs.column(this, v1, v2, v3, v4, v5, v6)
-        val dialog = Dialogs.builder(this).setTitle("Server")
+        val protocols = ServerProtocol.entries
+        val authModes = SftpAuth.entries
+        var selectedProtocol = server?.protocol ?: ServerProtocol.SMB
+        var selectedAuth = server?.auth ?: SftpAuth.PASSWORD
+        var importedKey: String? = server?.privateKey
+        var keyChanged = false
+
+        val (vUri, uriInput) = Dialogs.field(this, "Server URI (optional, e.g. sftp://user@host/path)", "")
+        val protocolLabel = TextView(this).apply { text = "Protocol"; textSize = 12f }
+        val protocolSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, protocols.map { it.label })
+            setSelection(protocols.indexOf(selectedProtocol))
+        }
+        val (vHost, host) = Dialogs.field(this, "Server (name or IP address)", server?.host.orEmpty())
+        val (vPort, port) = Dialogs.field(this, "Port", (server?.port ?: selectedProtocol.defaultPort).toString())
+        val (vShare, share) = Dialogs.field(this, "Share or starting path", server?.share.orEmpty())
+        val (vName, name) = Dialogs.field(this, "Display name (optional)", server?.name.orEmpty())
+        val (vUser, user) = Dialogs.field(this, "User (blank for guest/anonymous)", server?.user.orEmpty())
+        val (vDomain, domain) = Dialogs.field(this, "Domain (optional)", server?.domain.orEmpty())
+
+        val authLabel = TextView(this).apply { text = "SSH sign-in method"; textSize = 12f }
+        val authSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, authModes.map { it.label })
+            setSelection(authModes.indexOf(selectedAuth))
+        }
+        val keyStatus = TextView(this).apply {
+            text = if (!server?.privateKey.isNullOrEmpty()) "Private key saved" else "No private key selected"
+            textSize = 12f
+        }
+        val pickKeyButton = Button(this).apply {
+            text = "Choose private key file"
+            setOnClickListener {
+                onKeyPicked = { content, label ->
+                    importedKey = content
+                    keyChanged = true
+                    keyStatus.text = "Loaded: $label"
+                }
+                pickKeyFile.launch(arrayOf("*/*"))
+            }
+        }
+        val (vKeyPass, keyPass) = Dialogs.field(this, "Key passphrase (optional)", server?.keyPassphrase.orEmpty(), password = true)
+        val (vPassword, password) = Dialogs.field(this, "Password", server?.password.orEmpty(), password = true)
+        val (vToken, token) = Dialogs.field(this, "Bearer token (optional, WebDAV)", server?.token.orEmpty(), password = true)
+        val plainWarning = TextView(this).apply {
+            text = "Unencrypted connection: passwords and files are sent as plain text. Prefer SFTP, FTPS, or HTTPS."
+            textSize = 12f
+        }
+
+        fun updateVisibility() {
+            val isSmb = selectedProtocol == ServerProtocol.SMB
+            val isSftp = selectedProtocol == ServerProtocol.SFTP
+            val isDav = selectedProtocol.isWebDav
+            vDomain.isVisible = isSmb
+            authLabel.isVisible = isSftp
+            authSpinner.isVisible = isSftp
+            val needsKey = isSftp && (selectedAuth == SftpAuth.KEY || selectedAuth == SftpAuth.KEY_AND_PASSWORD)
+            keyStatus.isVisible = needsKey
+            pickKeyButton.isVisible = needsKey
+            vKeyPass.isVisible = needsKey
+            val needsPass = !isSftp || selectedAuth == SftpAuth.PASSWORD || selectedAuth == SftpAuth.KEY_AND_PASSWORD
+            vPassword.isVisible = needsPass
+            vToken.isVisible = isDav
+            plainWarning.isVisible = selectedProtocol == ServerProtocol.FTP || selectedProtocol == ServerProtocol.WEBDAV
+        }
+
+        var updatingPortFromProtocol = false
+        var updatingFromUri = false
+        protocolSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (updatingFromUri) return
+                val next = protocols[position]
+                if (next != selectedProtocol) {
+                    val currentPort = port.text?.toString()?.toIntOrNull()
+                    if (currentPort == null || currentPort == selectedProtocol.defaultPort) {
+                        updatingPortFromProtocol = true
+                        port.setText(next.defaultPort.toString())
+                        updatingPortFromProtocol = false
+                    }
+                    selectedProtocol = next
+                }
+                updateVisibility()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        authSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                selectedAuth = authModes[position]
+                updateVisibility()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        uriInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (updatingPortFromProtocol) return
+                val parsed = NetworkUri.parse(s?.toString().orEmpty()) ?: return
+                updatingFromUri = true
+                try {
+                    selectedProtocol = parsed.protocol
+                    protocolSpinner.setSelection(protocols.indexOf(parsed.protocol))
+                    host.setText(parsed.host)
+                    port.setText(parsed.port.toString())
+                    share.setText(parsed.share)
+                    if (parsed.user.isNotEmpty()) user.setText(parsed.user)
+                    if (parsed.domain.isNotEmpty()) domain.setText(parsed.domain)
+                    updateVisibility()
+                } finally {
+                    uriInput.post { updatingFromUri = false }
+                }
+            }
+        })
+        updateVisibility()
+
+        val box = Dialogs.column(
+            this,
+            vUri, protocolLabel, protocolSpinner, vHost, vPort, vShare, vName, vUser, vDomain,
+            authLabel, authSpinner, keyStatus, pickKeyButton, vKeyPass, vPassword, vToken, plainWarning,
+        )
+        val dialog = Dialogs.builder(this).setTitle(if (server == null) "Connect to server" else "Edit server")
             .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setPositiveButton("OK", null)
             .setNegativeButton("Cancel", null)
             .create()
+        dialog.setOnDismissListener { onKeyPicked = null }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val address = host.text.toString().trim()
-            val shareName = share.text.toString().trim().trim('/', '\\')
-            if (address.isEmpty() || shareName.isEmpty() || '/' in shareName) {
-                toast("A server and a share name are needed")
+            val address = host.text?.toString()?.trim().orEmpty()
+            val portNumber = port.text?.toString()?.trim()?.toIntOrNull()
+            val shareName = share.text?.toString()?.trim()?.trim('/', '\\').orEmpty()
+            if (address.isEmpty() || !NetworkUri.isValidHost(address)) {
+                toast("Enter a valid server host name or IP address")
                 return@setOnClickListener
             }
+            if (portNumber == null || portNumber !in 1..65535) {
+                toast("Port must be between 1 and 65535")
+                return@setOnClickListener
+            }
+            if (selectedProtocol == ServerProtocol.SMB && (shareName.isEmpty() || '/' in shareName)) {
+                toast("SMB needs a share name")
+                return@setOnClickListener
+            }
+            val userText = user.text?.toString()?.trim().orEmpty()
+            if (selectedProtocol == ServerProtocol.SFTP && userText.isEmpty()) {
+                toast("SFTP needs a user name")
+                return@setOnClickListener
+            }
+            val needsKey = selectedProtocol == ServerProtocol.SFTP &&
+                (selectedAuth == SftpAuth.KEY || selectedAuth == SftpAuth.KEY_AND_PASSWORD)
+            if (needsKey && importedKey.isNullOrBlank()) {
+                toast("Choose a private key file")
+                return@setOnClickListener
+            }
+            val defaultLabel = shareName.ifEmpty { address }
+            val hostChanged = server != null && (server.host != address || server.port != portNumber || server.protocol != selectedProtocol)
+            val passwordValue = if (!vPassword.isVisible) server?.password else password.text?.toString().orEmpty()
+            val keyPassValue = if (!vKeyPass.isVisible) server?.keyPassphrase else keyPass.text?.toString().orEmpty()
+            val tokenValue = if (!vToken.isVisible) server?.token else token.text?.toString().orEmpty()
             val saved = Server(
-                server?.id ?: Server.newId(),
-                name.text.toString().trim().ifEmpty { shareName },
-                address, shareName, domain.text.toString().trim(), user.text.toString().trim(), password.text.toString(),
+                id = server?.id ?: Server.newId(),
+                name = name.text?.toString()?.trim()?.ifEmpty { defaultLabel } ?: defaultLabel,
+                host = address,
+                share = shareName,
+                domain = domain.text?.toString()?.trim().orEmpty(),
+                user = userText,
+                password = passwordValue,
+                protocol = selectedProtocol,
+                port = portNumber,
+                auth = selectedAuth,
+                privateKey = if (keyChanged) importedKey else server?.privateKey,
+                keyPassphrase = keyPassValue,
+                hostFingerprint = if (hostChanged) "" else server?.hostFingerprint.orEmpty(),
+                token = tokenValue,
             )
             Store.saveServers(Store.servers().filter { it.id != saved.id } + saved)
-            SmbFs.forget()
-            dialog.dismiss()
-            openTab(TabKind.SMB, saved.name, saved.path)
+            background({ forgetNetwork(saved.id) }) {
+                if (!isFinishing && !isDestroyed) {
+                    buildDrawer()
+                    dialog.dismiss()
+                    openServer(saved)
+                }
+            }
         }
     }
 
@@ -985,6 +1328,11 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                     val shizukuState = ShizukuAccess.state()
                     when {
                         error is PasswordRequired -> askPassword(tab, error.archive)
+                        error is HostKeyUnknown -> askHostKey(tab, error)
+                        error is HostKeyChanged -> {
+                            tab.problem = LoadProblem.FAILED
+                            tab.message = error.message.orEmpty()
+                        }
                         Paths.isLocal(path) && !Root.granted && ShizukuAccess.isShizukuPath(path) &&
                             shizukuState != ShizukuAccess.State.NOT_INSTALLED -> {
                             tab.problem = LoadProblem.NEEDS_SHIZUKU
@@ -993,6 +1341,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                                     "Root Files needs permission in Shizuku. Open Shizuku to allow it, then tap Retry."
                                 ShizukuAccess.State.TOO_OLD ->
                                     "This Shizuku is too old. Open Shizuku to update it, then tap Retry."
+                                ShizukuAccess.State.CONNECTING ->
+                                    "Shizuku is connecting. Tap Retry in a moment."
                                 else ->
                                     "Shizuku stopped or isn't running. Open Shizuku to start it, then tap Retry."
                             }
@@ -1222,7 +1572,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         val path = tab.path
         val fixed = when {
             tab.kind == TabKind.SEARCH -> if (tab.entries.size == 1) "1 match" else "${tab.entries.size} matches"
-            Paths.isSmb(path) -> "Network share"
+            Paths.isNetwork(path) -> "Network server"
             Paths.isSaf(path) -> "Other storage"
             Paths.isArchive(path) ->
                 if (ArchiveFs.isEditableZip(Paths.splitArchive(path).first)) "ZIP archive" else "Archive, read-only"

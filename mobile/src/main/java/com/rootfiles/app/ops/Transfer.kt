@@ -107,7 +107,7 @@ object Transfer {
 
     /** Returns true when everything under [source] arrived. */
     internal fun targetPath(destDir: String, name: String): String {
-        val valid = if (Paths.isSmb(destDir) || Paths.isSaf(destDir)) Paths.isSafeEntryName(name) else Paths.isValidName(name)
+        val valid = if (Paths.isNetwork(destDir) || Paths.isSaf(destDir)) Paths.isSafeEntryName(name) else Paths.isValidName(name)
         if (!valid) throw IOException("Invalid file name: $name")
         return Paths.child(destDir, name)
     }
@@ -211,6 +211,7 @@ object Transfer {
     private fun sameDevice(a: String, b: String) =
         (Paths.isLocal(a) && Paths.isLocal(b)) ||
             (Paths.isSmb(a) && Paths.isSmb(b) && a.removePrefix(Paths.SMB).split('/').take(2) == b.removePrefix(Paths.SMB).split('/').take(2)) ||
+            (Paths.isNetwork(a) && !Paths.isSmb(a) && Paths.networkScheme(a) == Paths.networkScheme(b) && Paths.networkServerId(a) == Paths.networkServerId(b)) ||
             (Paths.isSaf(a) && Paths.isSaf(b) && Paths.splitSaf(a).first == Paths.splitSaf(b).first)
 
     /**

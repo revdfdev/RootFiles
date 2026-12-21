@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.revdfdev.rootfiles"
         minSdk = 30
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
     }
 
     // Release builds come out unsigned: release.py signs them for GitHub, F-Droid signs its own
@@ -77,8 +77,10 @@ dependencies {
     implementation("io.airlift:aircompressor:0.27")
     implementation("me.zhanghai.android.libarchive:library:1.1.6")
 
-    // Network (SMB 2/3) folders
+    // Network (SMB 2/3, SFTP, FTP/FTPS) folders; WebDAV uses Android's HTTP client
     implementation("com.hierynomus:smbj:0.14.0")
+    implementation("com.hierynomus:sshj:0.39.0")
+    implementation("commons-net:commons-net:3.11.1")
     implementation("org.slf4j:slf4j-nop:2.0.16")
 
     // Shizuku: shell-level access without root

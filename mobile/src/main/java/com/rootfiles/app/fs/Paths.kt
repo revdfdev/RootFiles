@@ -12,14 +12,36 @@ object Paths {
         .takeUnless { it == "/dev/null" } ?: "/storage/emulated/0"
 
     const val SMB = "smb://"
+    const val SFTP = "sftp://"
+    const val FTP = "ftp://"
+    const val WEBDAV = "dav://"
     const val SAF = "saf://"
     const val ARCHIVE = "arc://"
     const val ARCHIVE_SEP = "!/"
 
     fun isSmb(path: String) = path.startsWith(SMB)
+    fun isSftp(path: String) = path.startsWith(SFTP)
+    fun isFtp(path: String) = path.startsWith(FTP)
+    fun isWebDav(path: String) = path.startsWith(WEBDAV)
+    fun isNetwork(path: String) = isSmb(path) || isSftp(path) || isFtp(path) || isWebDav(path)
     fun isSaf(path: String) = path.startsWith(SAF)
     fun isArchive(path: String) = path.startsWith(ARCHIVE)
     fun isLocal(path: String) = path.startsWith("/")
+
+    /** The scheme prefix for a network path, or null when [path] is not a network path. */
+    fun networkScheme(path: String): String? = when {
+        isSmb(path) -> SMB
+        isSftp(path) -> SFTP
+        isFtp(path) -> FTP
+        isWebDav(path) -> WEBDAV
+        else -> null
+    }
+
+    /** The saved server id from a network path, or null. */
+    fun networkServerId(path: String): String? {
+        val scheme = networkScheme(path) ?: return null
+        return path.removePrefix(scheme).trim('/').substringBefore('/').ifEmpty { null }
+    }
 
     fun safRoot(id: String) = "$SAF$id"
 
@@ -64,6 +86,12 @@ object Paths {
             val rest = path.removePrefix(SMB).trimEnd('/')
             // server/share is the top of a share
             return if (rest.count { it == '/' } < 2) null else SMB + rest.substringBeforeLast('/')
+        }
+        val netScheme = networkScheme(path)
+        if (netScheme != null) {
+            val rest = path.removePrefix(netScheme).trimEnd('/')
+            // <id> is the top of an SFTP/FTP/WebDAV server
+            return if ('/' !in rest) null else netScheme + rest.substringBeforeLast('/')
         }
         if (isSaf(path)) {
             val (id, inner) = splitSaf(path)

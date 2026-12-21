@@ -18,6 +18,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.EnumSet
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /** Windows and Samba shares (SMB 2 and 3). */
@@ -31,7 +32,7 @@ object SmbFs : FileSystem {
     internal val signedConfig: SmbConfig = SmbConfig.builder(config).withSigningRequired(true).build()
     private val client by lazy { SMBClient(config) }
     private val signedClient by lazy { SMBClient(signedConfig) }
-    private val shares = HashMap<String, DiskShare>()
+    private val shares = ConcurrentHashMap<String, DiskShare>()
 
     private class Location(val share: DiskShare, val inner: String)
 
@@ -75,8 +76,20 @@ object SmbFs : FileSystem {
         throw IOException("$name let you in as a guest. Leave the user name blank to connect as a guest (Edit the server).")
     }
 
-    @Synchronized
     fun forget() = closeShares(shares) { it.close() }
+
+    fun forget(serverId: String) {
+        val prefix = "$serverId/"
+        val keys = shares.keys.filter { it.startsWith(prefix) }
+        keys.forEach { key ->
+            shares.remove(key)?.let { closeQuietly { it.close() } }
+        }
+    }
+
+    fun isConnected(serverId: String): Boolean {
+        val prefix = "$serverId/"
+        return shares.any { (key, share) -> key.startsWith(prefix) && share.isConnected }
+    }
 
     internal fun <T> closeShares(entries: MutableMap<String, T>, close: (T) -> Unit) {
         entries.values.forEach { closeQuietly { close(it) } }

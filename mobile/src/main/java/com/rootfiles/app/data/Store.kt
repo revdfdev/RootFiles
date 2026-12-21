@@ -13,6 +13,34 @@ import java.util.UUID
 
 data class Bookmark(val name: String, val path: String, val isDir: Boolean)
 
+enum class ServerProtocol(val scheme: String, val label: String, val defaultPort: Int) {
+    SMB("smb", "SMB", 445),
+    SFTP("sftp", "SFTP", 22),
+    FTP("ftp", "FTP", 21),
+    FTPS("ftps", "FTPS", 21),
+    FTPS_IMPLICIT("ftps", "FTPS (implicit)", 990),
+    WEBDAV("dav", "WebDAV", 80),
+    WEBDAVS("davs", "WebDAV (HTTPS)", 443);
+
+    val isFtp get() = this == FTP || this == FTPS || this == FTPS_IMPLICIT
+    val isWebDav get() = this == WEBDAV || this == WEBDAVS
+
+    companion object {
+        fun of(name: String?): ServerProtocol = entries.firstOrNull { it.name == name } ?: SMB
+    }
+}
+
+enum class SftpAuth(val label: String) {
+    PASSWORD("Password"),
+    KEY("Private key"),
+    KEY_AND_PASSWORD("Key + Password"),
+    KEYBOARD_INTERACTIVE("2FA / Prompt");
+
+    companion object {
+        fun of(name: String?): SftpAuth = entries.firstOrNull { it.name == name } ?: PASSWORD
+    }
+}
+
 data class Server(
     val id: String,
     val name: String,
@@ -22,8 +50,39 @@ data class Server(
     val user: String,
     /** Null when the saved password can no longer be read and has to be entered again. */
     val password: String?,
+    val protocol: ServerProtocol = ServerProtocol.SMB,
+    val port: Int = protocol.defaultPort,
+    val auth: SftpAuth = SftpAuth.PASSWORD,
+    /** Private key content (OpenSSH/PEM), sealed in Keystore on disk. Null when unreadable. */
+    val privateKey: String? = "",
+    /** Passphrase for [privateKey], sealed in Keystore on disk. Null when unreadable. */
+    val keyPassphrase: String? = "",
+    /** Accepted SSH host key fingerprint (`SHA-256:...`) for TOFU verification. */
+    val hostFingerprint: String = "",
+    /** Optional Bearer token for WebDAV, sealed in Keystore on disk. Null when unreadable. */
+    val token: String? = "",
 ) {
-    val path get() = "smb://$id/$share"
+    val path: String
+        get() {
+            val cleanPath = share.trim('/').let { if (it.isEmpty()) "" else "/$it" }
+            return when {
+                protocol == ServerProtocol.SMB -> "smb://$id/$share"
+                protocol == ServerProtocol.SFTP -> "sftp://$id$cleanPath"
+                protocol.isFtp -> "ftp://$id$cleanPath"
+                else -> "dav://$id$cleanPath"
+            }
+        }
+
+    val subtitle: String
+        get() {
+            val userPart = if (user.isNotEmpty()) "$user@" else ""
+            val portPart = if (port != protocol.defaultPort) ":$port" else ""
+            val pathPart = share.trim('/').let { if (it.isEmpty()) "" else "/$it" }
+            return when (protocol) {
+                ServerProtocol.SMB -> "SMB · //$host/$share"
+                else -> "${protocol.label} · $userPart$host$portPart$pathPart"
+            }
+        }
 
     companion object {
         fun newId() = UUID.randomUUID().toString().take(8)
@@ -58,7 +117,7 @@ data class SafPlace(
     val path get() = "saf://$id"
 }
 
-enum class TabKind { ROOT, STORAGE, SD, USB, SMB, SAF, FOLDER, SEARCH }
+enum class TabKind { ROOT, STORAGE, SD, USB, SMB, NET, SAF, FOLDER, SEARCH }
 
 data class SavedTab(
     val kind: TabKind,
@@ -107,11 +166,27 @@ object Store {
     fun addBookmark(bookmark: Bookmark) = saveBookmarks(bookmarks().filter { it.path != bookmark.path } + bookmark)
 
     fun servers(): List<Server> = read("servers") {
+        val protocol = ServerProtocol.of(it.optString("protocol").ifEmpty { null })
+        val port = it.optInt("port", protocol.defaultPort).takeIf { p -> p in 1..65535 } ?: protocol.defaultPort
         Server(
             it.getString("id"), it.getString("name"), it.getString("host"), it.getString("share"),
             it.optString("domain"), it.optString("user"), password(it),
+            protocol = protocol,
+            port = port,
+            auth = SftpAuth.of(it.optString("auth").ifEmpty { null }),
+            privateKey = sealedField(it, KEY_SECRET_FIELD),
+            keyPassphrase = sealedField(it, KEY_PASS_SECRET_FIELD),
+            hostFingerprint = it.optString("hostFingerprint"),
+            token = sealedField(it, TOKEN_SECRET_FIELD),
         )
     }
+
+    private const val KEY_SECRET_FIELD = "keySecret256"
+    private const val KEY_PASS_SECRET_FIELD = "keyPassSecret256"
+    private const val TOKEN_SECRET_FIELD = "tokenSecret256"
+
+    private fun sealedField(server: JSONObject, field: String): String? =
+        if (server.has(field)) Secrets.open(server.getString(field)) else ""
 
     private fun form(server: JSONObject) = PasswordForm.of(server.keys().asSequence().toSet())
 
@@ -125,14 +200,31 @@ object Store {
     fun saveServers(list: List<Server>) = serversEdit(list).apply()
 
     private fun serversEdit(list: List<Server>): SharedPreferences.Editor {
-        val stored = read("servers") { o ->
-            o.getString("id") to form(o)?.let { StoredPassword(it, o.getString(it.field), password(o)) }
-        }.toMap()
+        val raw = read("servers") { o -> o.getString("id") to o }.toMap()
         return edit("servers", list) {
-            val secret = keptPassword(it.password, stored[it.id], Secrets::seal)
+            val prev = raw[it.id]
+            val storedPass = prev?.let { o -> form(o)?.let { f -> StoredPassword(f, o.getString(f.field), password(o)) } }
+            val secret = keptPassword(it.password, storedPass, Secrets::seal)
             JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("share", it.share)
-                .put("domain", it.domain).put("user", it.user).apply { secret?.let { (field, text) -> put(field, text) } }
+                .put("domain", it.domain).put("user", it.user)
+                .put("protocol", it.protocol.name)
+                .put("port", it.port)
+                .put("auth", it.auth.name)
+                .put("hostFingerprint", it.hostFingerprint)
+                .apply {
+                    secret?.let { (field, text) -> put(field, text) }
+                    keptSealed(it.privateKey, prev, KEY_SECRET_FIELD)?.let { text -> put(KEY_SECRET_FIELD, text) }
+                    keptSealed(it.keyPassphrase, prev, KEY_PASS_SECRET_FIELD)?.let { text -> put(KEY_PASS_SECRET_FIELD, text) }
+                    keptSealed(it.token, prev, TOKEN_SECRET_FIELD)?.let { text -> put(TOKEN_SECRET_FIELD, text) }
+                }
         }
+    }
+
+    private fun keptSealed(value: String?, prev: JSONObject?, field: String): String? {
+        val existingCipher = prev?.takeIf { it.has(field) }?.getString(field)
+        val existingPlain = existingCipher?.let { Secrets.open(it) }
+        val stored = existingCipher?.let { StoredPassword(PasswordForm.CURRENT, it, existingPlain) }
+        return keptPassword(value, stored, Secrets::seal)?.second
     }
 
     /**
