@@ -1164,6 +1164,14 @@ class LogicTest {
         assertTrue(com.rootfiles.app.fs.WebDavFs.isSafeToken("abc.def-123"))
         assertFalse(com.rootfiles.app.fs.WebDavFs.isSafeToken("abc\r\nX-Evil: 1"))
         assertFalse(com.rootfiles.app.fs.WebDavFs.isSafeToken("abc\u0000def"))
+
+        // WebDAV readChunked rejects integer-overflow chunk sizes
+        val overflowChunk = java.io.ByteArrayInputStream("1\r\na\r\n7fffffff\r\n".toByteArray(Charsets.US_ASCII))
+        assertTrue(runCatching { com.rootfiles.app.fs.WebDavFs.readChunked(overflowChunk, 16) }.exceptionOrNull() is java.io.IOException)
+
+        // WebDAV readLineAscii rejects oversized header lines
+        val longLine = java.io.ByteArrayInputStream(("X-Big: " + "a".repeat(9000) + "\r\n").toByteArray(Charsets.US_ASCII))
+        assertTrue(runCatching { com.rootfiles.app.fs.WebDavFs.readLineAscii(longLine) }.exceptionOrNull() is java.io.IOException)
     }
 
     @Test fun encryptedSevenZAndSplitArchiveCreation() {

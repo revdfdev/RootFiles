@@ -182,7 +182,7 @@ object WebDavFs : FileSystem {
         }
     }
 
-    private fun readLineAscii(input: InputStream): String? {
+    internal fun readLineAscii(input: InputStream): String? {
         val buf = ByteArrayOutputStream()
         while (true) {
             val b = input.read()
@@ -193,7 +193,7 @@ object WebDavFs : FileSystem {
         }
     }
 
-    private fun readChunked(input: InputStream, limit: Int): ByteArray {
+    internal fun readChunked(input: InputStream, limit: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         while (true) {
