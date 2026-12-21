@@ -8,6 +8,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 
 class Cancelled : IOException("Cancelled")
 
@@ -101,6 +102,7 @@ object Operations {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val queue = Executors.newSingleThreadExecutor { r -> Thread(r, "op-queue").apply { isDaemon = true } }
     private val running = ArrayList<Job>()
     private val listeners = LinkedHashSet<Listener>()
     private var nextId = 1L
@@ -144,8 +146,9 @@ object Operations {
         val job = synchronized(running) { Job(nextId++, title, verb).also { running.add(it) } }
         onBusy?.invoke()
         changed()
-        Thread({
+        queue.execute {
             try {
+                job.check()
                 work(job)
             } catch (_: Cancelled) {
                 // reported below from job.cancelled
@@ -157,7 +160,7 @@ object Operations {
                 job.finished = true
                 changed()
             }
-        }, "op-${job.id}").start()
+        }
         return job
     }
 }
