@@ -2,6 +2,7 @@ package com.rootfiles.app.fs
 
 import com.rootfiles.app.data.SftpAuth
 import com.rootfiles.app.data.Store
+import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.SecurityUtils
 import net.schmizz.sshj.sftp.FileMode
@@ -64,6 +65,13 @@ object SftpFs : FileSystem {
     private val locks = ConcurrentHashMap<String, Any>()
     private val generations = ConcurrentHashMap<String, AtomicInteger>()
 
+    init {
+        // Android ships a stripped built-in "BC" provider that lacks X25519/SHA-256.
+        // Tell sshj to use the platform default providers (Conscrypt) instead of "BC".
+        SecurityUtils.setRegisterBouncyCastle(false)
+        SecurityUtils.setSecurityProvider(null)
+    }
+
     private fun lockFor(serverId: String): Any = locks.computeIfAbsent(serverId) { Any() }
     private fun genFor(serverId: String): AtomicInteger = generations.computeIfAbsent(serverId) { AtomicInteger(0) }
 
@@ -96,7 +104,26 @@ object SftpFs : FileSystem {
                 throw IOException("A user name is required for ${server.name} (Edit the server)")
             }
 
-            val ssh = SSHClient()
+            val config = DefaultConfig().apply {
+                val hasX25519 = try {
+                    java.security.KeyFactory.getInstance("X25519")
+                    true
+                } catch (_: java.security.GeneralSecurityException) {
+                    false
+                }
+                keyExchangeFactories = keyExchangeFactories
+                    .filter { hasX25519 || !it.name.contains("25519") }
+                    .sortedBy {
+                        when {
+                            it.name.contains("25519") -> 0
+                            it.name.contains("ecdh-sha2-nistp") -> 1
+                            it.name.contains("group14-sha256") -> 2
+                            it.name.contains("group-exchange") -> 4
+                            else -> 3
+                        }
+                    }
+            }
+            val ssh = SSHClient(config)
             ssh.connectTimeout = CONNECT_TIMEOUT_MS
             ssh.timeout = READ_TIMEOUT_MS
             var unknownKey: HostKeyUnknown? = null
