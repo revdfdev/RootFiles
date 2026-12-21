@@ -37,7 +37,6 @@
     </style>
 
     <style name="ThemeOverlay.RF.Dialog" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
-        <item name="colorSurface">?attr/colorSurface</item>
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.RF.Box</item>
         <item name="buttonBarPositiveButtonStyle">@style/Widget.RF.DialogButton</item>
         <item name="buttonBarNegativeButtonStyle">@style/Widget.RF.DialogButton</item>
