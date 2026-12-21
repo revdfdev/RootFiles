@@ -165,7 +165,21 @@ object Store {
 
     fun addBookmark(bookmark: Bookmark) = saveBookmarks(bookmarks().filter { it.path != bookmark.path } + bookmark)
 
-    fun servers(): List<Server> = read("servers") {
+    fun servers(): List<Server> = savedServers() + ephemeralServers.values
+
+    private val ephemeralServers = java.util.concurrent.ConcurrentHashMap<String, Server>()
+
+    /** Temporarily exposes [server] to network filesystems for "Test connection" without persisting it. */
+    fun <T> withTestServer(server: Server, block: () -> T): T {
+        ephemeralServers[server.id] = server
+        return try {
+            block()
+        } finally {
+            ephemeralServers.remove(server.id)
+        }
+    }
+
+    internal fun savedServers(): List<Server> = read("servers") {
         val protocol = ServerProtocol.of(it.optString("protocol").ifEmpty { null })
         val port = it.optInt("port", protocol.defaultPort).takeIf { p -> p in 1..65535 } ?: protocol.defaultPort
         Server(

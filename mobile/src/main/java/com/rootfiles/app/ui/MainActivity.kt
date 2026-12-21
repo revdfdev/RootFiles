@@ -412,7 +412,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
         places.add(DrawerMenu.Item("Other storage", R.drawable.ic_storage, safLabel) { safPlaces() })
         menu.section("Places", places)
-        val networkItems = Store.servers().map { server ->
+        val networkItems = Store.savedServers().map { server ->
             val connected = isServerConnected(server)
             DrawerMenu.Item(
                 name = server.name,
@@ -895,7 +895,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
         choices.add(Dialogs.Choice("Forget", R.drawable.ic_delete) {
             Dialogs.confirm(this, "Forget server", "Forget ${server.name}?") {
-                Store.saveServers(Store.servers().filter { it.id != server.id })
+                Store.saveServers(Store.savedServers().filter { it.id != server.id })
                 background({ forgetNetwork(server.id) }) { buildDrawer() }
             }
         })
@@ -903,7 +903,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     private fun servers() {
-        val saved = Store.servers()
+        val saved = Store.savedServers()
         if (saved.isEmpty()) {
             newServer()
             return
@@ -1051,7 +1051,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             .setTitle("Trust SSH host key?")
             .setMessage(msg)
             .setPositiveButton("Trust & connect") { _, _ ->
-                val updated = Store.servers().map {
+                val updated = Store.savedServers().map {
                     if (it.id == error.serverId && it.host == error.host) it.copy(hostFingerprint = error.fingerprint) else it
                 }
                 Store.saveServers(updated)
@@ -1198,44 +1198,46 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         val dialog = Dialogs.builder(this).setTitle(if (server == null) "Connect to server" else "Edit server")
             .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setPositiveButton("OK", null)
+            .setNeutralButton("Test", null)
             .setNegativeButton("Cancel", null)
             .create()
         dialog.setOnDismissListener { onKeyPicked = null }
         dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+
+        fun buildServerFromForm(id: String): Server? {
             val address = host.text?.toString()?.trim().orEmpty()
             val portNumber = port.text?.toString()?.trim()?.toIntOrNull()
             val shareName = share.text?.toString()?.trim()?.trim('/', '\\').orEmpty()
             if (address.isEmpty() || !NetworkUri.isValidHost(address)) {
                 toast("Enter a valid server host name or IP address")
-                return@setOnClickListener
+                return null
             }
             if (portNumber == null || portNumber !in 1..65535) {
                 toast("Port must be between 1 and 65535")
-                return@setOnClickListener
+                return null
             }
             if (selectedProtocol == ServerProtocol.SMB && (shareName.isEmpty() || '/' in shareName)) {
                 toast("SMB needs a share name")
-                return@setOnClickListener
+                return null
             }
             val userText = user.text?.toString()?.trim().orEmpty()
             if (selectedProtocol == ServerProtocol.SFTP && userText.isEmpty()) {
                 toast("SFTP needs a user name")
-                return@setOnClickListener
+                return null
             }
             val needsKey = selectedProtocol == ServerProtocol.SFTP &&
                 (selectedAuth == SftpAuth.KEY || selectedAuth == SftpAuth.KEY_AND_PASSWORD)
             if (needsKey && importedKey.isNullOrBlank()) {
                 toast("Choose a private key file")
-                return@setOnClickListener
+                return null
             }
             val defaultLabel = shareName.ifEmpty { address }
             val hostChanged = server != null && (server.host != address || server.port != portNumber || server.protocol != selectedProtocol)
             val passwordValue = if (!vPassword.isVisible) server?.password else password.text?.toString().orEmpty()
             val keyPassValue = if (!vKeyPass.isVisible) server?.keyPassphrase else keyPass.text?.toString().orEmpty()
             val tokenValue = if (!vToken.isVisible) server?.token else token.text?.toString().orEmpty()
-            val saved = Server(
-                id = server?.id ?: Server.newId(),
+            return Server(
+                id = id,
                 name = name.text?.toString()?.trim()?.ifEmpty { defaultLabel } ?: defaultLabel,
                 host = address,
                 share = shareName,
@@ -1250,7 +1252,29 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                 hostFingerprint = if (hostChanged) "" else server?.hostFingerprint.orEmpty(),
                 token = tokenValue,
             )
-            Store.saveServers(Store.servers().filter { it.id != saved.id } + saved)
+        }
+
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val candidate = buildServerFromForm("test-${Server.newId()}") ?: return@setOnClickListener
+            toast("Testing connection…")
+            background({
+                try {
+                    Store.withTestServer(candidate) { Fs.of(candidate.path).list(candidate.path).size }
+                } finally {
+                    forgetNetwork(candidate.id)
+                }
+            }) { result ->
+                if (!isFinishing && !isDestroyed) {
+                    result.fold(
+                        { count -> toast("Connected ($count items)") },
+                        { err -> toast(err.message ?: "Connection failed", true) },
+                    )
+                }
+            }
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val saved = buildServerFromForm(server?.id ?: Server.newId()) ?: return@setOnClickListener
+            Store.saveServers(Store.savedServers().filter { it.id != saved.id } + saved)
             background({ forgetNetwork(saved.id) }) {
                 if (!isFinishing && !isDestroyed) {
                     buildDrawer()
