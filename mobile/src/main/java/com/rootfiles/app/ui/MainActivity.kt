@@ -113,28 +113,14 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         if (uri != null) addSafTree(uri)
     }
 
-    private var onKeyPicked: ((String, String) -> Unit)? = null
-    private val pendingAuthLatches = CopyOnWriteArraySet<CountDownLatch>()
-    private val pickKeyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@registerForActivityResult
-        try {
-            val content = contentResolver.openInputStream(uri)?.use { stream ->
-                val buf = ByteArray(64 * 1024 + 1)
-                var total = 0
-                while (total < buf.size) {
-                    val read = stream.read(buf, total, buf.size - total)
-                    if (read < 0) break
-                    total += read
-                }
-                if (total > 64 * 1024) throw IOException("Key file is too large (max 64 KB)")
-                String(buf, 0, total, Charsets.UTF_8)
-            } ?: throw IOException("Could not read key file")
-            val label = queryDisplayName(uri) ?: "Key file loaded"
-            onKeyPicked?.invoke(content, label)
-        } catch (e: Exception) {
-            toast(e.message ?: "Could not load key file", true)
-        }
+    private val serverForm = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val id = result.data?.getStringExtra(ServerActivity.EXTRA_SERVER_ID) ?: return@registerForActivityResult
+        buildDrawer()
+        Store.savedServers().firstOrNull { it.id == id }?.let { openServer(it) }
     }
+
+    private val pendingAuthLatches = CopyOnWriteArraySet<CountDownLatch>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1134,220 +1120,15 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
 
     override fun onDestroy() {
         SftpFs.promptHandler = null
-        onKeyPicked = null
         pendingAuthLatches.forEach { it.countDown() }
         pendingAuthLatches.clear()
         super.onDestroy()
     }
 
     private fun editServer(server: Server?) {
-        val protocols = ServerProtocol.entries
-        val authModes = SftpAuth.entries
-        var selectedProtocol = server?.protocol ?: ServerProtocol.SMB
-        var selectedAuth = server?.auth ?: SftpAuth.PASSWORD
-        var importedKey: String? = server?.privateKey
-        var keyChanged = false
-
-        val (vUri, uriInput) = Dialogs.field(this, "Server URI (optional, e.g. sftp://user@host/path)", "")
-        val protocolLabel = TextView(this).apply { text = "Protocol"; textSize = 12f }
-        val protocolSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, protocols.map { it.label })
-            setSelection(protocols.indexOf(selectedProtocol))
-        }
-        val (vHost, host) = Dialogs.field(this, "Server (name or IP address)", server?.host.orEmpty())
-        val (vPort, port) = Dialogs.field(this, "Port", (server?.port ?: selectedProtocol.defaultPort).toString())
-        val (vShare, share) = Dialogs.field(this, "Share or starting path", server?.share.orEmpty())
-        val (vName, name) = Dialogs.field(this, "Display name (optional)", server?.name.orEmpty())
-        val (vUser, user) = Dialogs.field(this, "User (blank for guest/anonymous)", server?.user.orEmpty())
-        val (vDomain, domain) = Dialogs.field(this, "Domain (optional)", server?.domain.orEmpty())
-
-        val authLabel = TextView(this).apply { text = "SSH sign-in method"; textSize = 12f }
-        val authSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, authModes.map { it.label })
-            setSelection(authModes.indexOf(selectedAuth))
-        }
-        val keyStatus = TextView(this).apply {
-            text = if (!server?.privateKey.isNullOrEmpty()) "Private key saved" else "No private key selected"
-            textSize = 12f
-        }
-        val pickKeyButton = Button(this).apply {
-            text = "Choose private key file"
-            setOnClickListener {
-                onKeyPicked = { content, label ->
-                    importedKey = content
-                    keyChanged = true
-                    keyStatus.text = "Loaded: $label"
-                }
-                pickKeyFile.launch(arrayOf("*/*"))
-            }
-        }
-        val (vKeyPass, keyPass) = Dialogs.field(this, "Key passphrase (optional)", server?.keyPassphrase.orEmpty(), password = true)
-        val (vPassword, password) = Dialogs.field(this, "Password", server?.password.orEmpty(), password = true)
-        val (vToken, token) = Dialogs.field(this, "Bearer token (optional, WebDAV)", server?.token.orEmpty(), password = true)
-        val plainWarning = TextView(this).apply {
-            text = "Unencrypted connection: passwords and files are sent as plain text. Prefer SFTP, FTPS, or HTTPS."
-            textSize = 12f
-        }
-
-        fun updateVisibility() {
-            val isSmb = selectedProtocol == ServerProtocol.SMB
-            val isSftp = selectedProtocol == ServerProtocol.SFTP
-            val isDav = selectedProtocol.isWebDav
-            vDomain.isVisible = isSmb
-            authLabel.isVisible = isSftp
-            authSpinner.isVisible = isSftp
-            val needsKey = isSftp && (selectedAuth == SftpAuth.KEY || selectedAuth == SftpAuth.KEY_AND_PASSWORD)
-            keyStatus.isVisible = needsKey
-            pickKeyButton.isVisible = needsKey
-            vKeyPass.isVisible = needsKey
-            val needsPass = !isSftp || selectedAuth == SftpAuth.PASSWORD || selectedAuth == SftpAuth.KEY_AND_PASSWORD
-            vPassword.isVisible = needsPass
-            vToken.isVisible = isDav
-            plainWarning.isVisible = selectedProtocol == ServerProtocol.FTP || selectedProtocol == ServerProtocol.WEBDAV
-        }
-
-        var updatingPortFromProtocol = false
-        var updatingFromUri = false
-        protocolSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (updatingFromUri) return
-                val next = protocols[position]
-                if (next != selectedProtocol) {
-                    val currentPort = port.text?.toString()?.toIntOrNull()
-                    if (currentPort == null || currentPort == selectedProtocol.defaultPort) {
-                        updatingPortFromProtocol = true
-                        port.setText(next.defaultPort.toString())
-                        updatingPortFromProtocol = false
-                    }
-                    selectedProtocol = next
-                }
-                updateVisibility()
-            }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-        authSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                selectedAuth = authModes[position]
-                updateVisibility()
-            }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-        uriInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                if (updatingPortFromProtocol) return
-                val parsed = NetworkUri.parse(s?.toString().orEmpty()) ?: return
-                updatingFromUri = true
-                try {
-                    selectedProtocol = parsed.protocol
-                    protocolSpinner.setSelection(protocols.indexOf(parsed.protocol))
-                    host.setText(parsed.host)
-                    port.setText(parsed.port.toString())
-                    share.setText(parsed.share)
-                    if (parsed.user.isNotEmpty()) user.setText(parsed.user)
-                    if (parsed.domain.isNotEmpty()) domain.setText(parsed.domain)
-                    updateVisibility()
-                } finally {
-                    uriInput.post { updatingFromUri = false }
-                }
-            }
-        })
-        updateVisibility()
-
-        val box = Dialogs.column(
-            this,
-            vUri, protocolLabel, protocolSpinner, vHost, vPort, vShare, vName, vUser, vDomain,
-            authLabel, authSpinner, keyStatus, pickKeyButton, vKeyPass, vPassword, vToken, plainWarning,
-        )
-        val dialog = Dialogs.builder(this).setTitle(if (server == null) "Connect to server" else "Edit server")
-            .setView(android.widget.ScrollView(this).apply { addView(box) })
-            .setPositiveButton("OK", null)
-            .setNeutralButton("Test", null)
-            .setNegativeButton("Cancel", null)
-            .create()
-        dialog.setOnDismissListener { onKeyPicked = null }
-        dialog.show()
-
-        fun buildServerFromForm(id: String): Server? {
-            val address = host.text?.toString()?.trim().orEmpty()
-            val portNumber = port.text?.toString()?.trim()?.toIntOrNull()
-            val shareName = share.text?.toString()?.trim()?.trim('/', '\\').orEmpty()
-            if (address.isEmpty() || !NetworkUri.isValidHost(address)) {
-                toast("Enter a valid server host name or IP address")
-                return null
-            }
-            if (portNumber == null || portNumber !in 1..65535) {
-                toast("Port must be between 1 and 65535")
-                return null
-            }
-            if (selectedProtocol == ServerProtocol.SMB && (shareName.isEmpty() || '/' in shareName)) {
-                toast("SMB needs a share name")
-                return null
-            }
-            val userText = user.text?.toString()?.trim().orEmpty()
-            if (selectedProtocol == ServerProtocol.SFTP && userText.isEmpty()) {
-                toast("SFTP needs a user name")
-                return null
-            }
-            val needsKey = selectedProtocol == ServerProtocol.SFTP &&
-                (selectedAuth == SftpAuth.KEY || selectedAuth == SftpAuth.KEY_AND_PASSWORD)
-            if (needsKey && importedKey.isNullOrBlank()) {
-                toast("Choose a private key file")
-                return null
-            }
-            val defaultLabel = shareName.ifEmpty { address }
-            val hostChanged = server != null && (server.host != address || server.port != portNumber || server.protocol != selectedProtocol)
-            val passwordValue = if (!vPassword.isVisible) server?.password else password.text?.toString().orEmpty()
-            val keyPassValue = if (!vKeyPass.isVisible) server?.keyPassphrase else keyPass.text?.toString().orEmpty()
-            val tokenValue = if (!vToken.isVisible) server?.token else token.text?.toString().orEmpty()
-            return Server(
-                id = id,
-                name = name.text?.toString()?.trim()?.ifEmpty { defaultLabel } ?: defaultLabel,
-                host = address,
-                share = shareName,
-                domain = domain.text?.toString()?.trim().orEmpty(),
-                user = userText,
-                password = passwordValue,
-                protocol = selectedProtocol,
-                port = portNumber,
-                auth = selectedAuth,
-                privateKey = if (keyChanged) importedKey else server?.privateKey,
-                keyPassphrase = keyPassValue,
-                hostFingerprint = if (hostChanged) "" else server?.hostFingerprint.orEmpty(),
-                token = tokenValue,
-            )
-        }
-
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            val candidate = buildServerFromForm("test-${Server.newId()}") ?: return@setOnClickListener
-            toast("Testing connection…")
-            background({
-                try {
-                    Store.withTestServer(candidate) { Fs.of(candidate.path).list(candidate.path).size }
-                } finally {
-                    forgetNetwork(candidate.id)
-                }
-            }) { result ->
-                if (!isFinishing && !isDestroyed) {
-                    result.fold(
-                        { count -> toast("Connected ($count items)") },
-                        { err -> toast(err.message ?: "Connection failed", true) },
-                    )
-                }
-            }
-        }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val saved = buildServerFromForm(server?.id ?: Server.newId()) ?: return@setOnClickListener
-            Store.saveServers(Store.savedServers().filter { it.id != saved.id } + saved)
-            background({ forgetNetwork(saved.id) }) {
-                if (!isFinishing && !isDestroyed) {
-                    buildDrawer()
-                    dialog.dismiss()
-                    openServer(saved)
-                }
-            }
-        }
+        val intent = Intent(this, ServerActivity::class.java)
+        if (server != null) intent.putExtra(ServerActivity.EXTRA_SERVER_ID, server.id)
+        serverForm.launch(intent)
     }
 
     // --- Browsing --------------------------------------------------------------------

@@ -74,6 +74,7 @@
 
         <activity android:name=".ui.SettingsActivity" />
         <activity android:name=".ui.BookmarksActivity" />
+        <activity android:name=".ui.ServerActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".theme.ThemeActivity" />
         <activity android:name=".theme.ThemeEditorActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".viewer.TextEditorActivity" android:windowSoftInputMode="adjustResize" />
