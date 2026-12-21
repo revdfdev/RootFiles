@@ -2,6 +2,7 @@ package com.rootfiles.app.fs
 
 import com.rootfiles.app.data.ServerProtocol
 import java.net.URI
+import java.net.URISyntaxException
 
 /** Parsed result of a Nautilus/Nemo-style server URI (e.g. `sftp://user@host:22/path`). */
 data class ParsedServerUri(
@@ -32,6 +33,8 @@ object NetworkUri {
         if ("://" !in trimmed) return null
         val uri = try {
             URI(trimmed)
+        } catch (_: URISyntaxException) {
+            return null
         } catch (_: IllegalArgumentException) {
             return null
         }

@@ -1081,6 +1081,8 @@ class LogicTest {
         assertEquals("files", davs?.share)
 
         assertNull(com.rootfiles.app.fs.NetworkUri.parse("not-a-uri"))
+        assertNull(com.rootfiles.app.fs.NetworkUri.parse("sftp://"))
+        assertNull(com.rootfiles.app.fs.NetworkUri.parse("smb://bad host"))
 
         assertEquals("abc", Paths.networkServerId("sftp://abc/home"))
         assertEquals("sftp://", Paths.networkScheme("sftp://abc/home"))

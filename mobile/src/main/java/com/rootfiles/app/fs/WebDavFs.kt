@@ -13,6 +13,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -289,6 +290,8 @@ object WebDavFs : FileSystem {
                         inResponse = false
                         val normalized = try {
                             URI(href).rawPath.trimEnd('/')
+                        } catch (_: URISyntaxException) {
+                            href.trimEnd('/')
                         } catch (_: IllegalArgumentException) {
                             href.trimEnd('/')
                         }
