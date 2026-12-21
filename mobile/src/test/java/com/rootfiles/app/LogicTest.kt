@@ -1236,4 +1236,57 @@ class LogicTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun checksumVerifyAndFreedesktopTrash() {
+        // Constant-time hash comparison
+        val sample = "hello world".byteInputStream()
+        val sha256 = com.rootfiles.app.ui.PropertiesDialogs.checksum(sample, "SHA-256")
+        assertTrue(com.rootfiles.app.ui.PropertiesDialogs.hashesMatch(sha256.uppercase(), sha256))
+        assertTrue(com.rootfiles.app.ui.PropertiesDialogs.hashesMatch("  $sha256  ", sha256))
+        assertFalse(com.rootfiles.app.ui.PropertiesDialogs.hashesMatch("0".repeat(64), sha256))
+        assertFalse(com.rootfiles.app.ui.PropertiesDialogs.hashesMatch("", sha256))
+
+        // SHA-1 and SHA-512 supported
+        assertEquals(40, com.rootfiles.app.ui.PropertiesDialogs.checksum("abc".byteInputStream(), "SHA-1").length)
+        assertEquals(128, com.rootfiles.app.ui.PropertiesDialogs.checksum("abc".byteInputStream(), "SHA-512").length)
+
+        // Freedesktop.org Trash spec round-trip
+        val storage = Files.createTempDirectory("trash-test").toFile()
+        try {
+            val trashRoot = File(storage, ".Trash")
+            val encoded = com.rootfiles.app.fs.Trash.encodePath("/storage/emulated/0/My Files/a+b%c.txt")
+            assertEquals("/storage/emulated/0/My%20Files/a%2Bb%25c.txt", encoded)
+            assertEquals("/storage/emulated/0/My Files/a+b%c.txt", com.rootfiles.app.fs.Trash.decodePath(encoded))
+
+            assertTrue(com.rootfiles.app.fs.Trash.canTrash("${storage.path}/doc.txt", storage.path))
+            assertFalse(com.rootfiles.app.fs.Trash.canTrash(storage.path, storage.path))
+            assertFalse(com.rootfiles.app.fs.Trash.canTrash("${trashRoot.path}/files/x", storage.path))
+            assertFalse(com.rootfiles.app.fs.Trash.canTrash("sftp://srv/doc.txt", storage.path))
+
+            val f1 = File(storage, "note 1.txt").apply { writeText("first") }
+            val t1 = com.rootfiles.app.fs.Trash.trash(f1.path, trashRoot)
+            assertFalse(f1.exists())
+            assertTrue(t1.infoFile.readText().startsWith("[Trash Info]\nPath="))
+            assertTrue(t1.infoFile.readText().contains("DeletionDate="))
+
+            // Second file with same name gets .2 suffix
+            val f2 = File(storage, "note 1.txt").apply { writeText("second") }
+            val t2 = com.rootfiles.app.fs.Trash.trash(f2.path, trashRoot)
+            assertEquals("note 1.txt.2", t2.id)
+            assertEquals(2, com.rootfiles.app.fs.Trash.count(trashRoot))
+
+            // Restore first succeeds; restoring second refuses to overwrite
+            com.rootfiles.app.fs.Trash.restore(t1, trashRoot)
+            assertEquals("first", f1.readText())
+            assertFalse(t1.infoFile.exists())
+            assertTrue(runCatching { com.rootfiles.app.fs.Trash.restore(t2, trashRoot) }.exceptionOrNull() is java.io.IOException)
+
+            // Empty cleans remaining items
+            com.rootfiles.app.fs.Trash.empty(trashRoot)
+            assertEquals(0, com.rootfiles.app.fs.Trash.count(trashRoot))
+            assertEquals(0, com.rootfiles.app.fs.Trash.list(trashRoot).size)
+        } finally {
+            storage.deleteRecursively()
+        }
+    }
 }

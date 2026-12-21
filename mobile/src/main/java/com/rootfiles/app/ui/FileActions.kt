@@ -180,6 +180,38 @@ class FileActions(private val activity: MainActivity) {
 
     private fun delete(entries: List<FileEntry>) {
         val one = entries.singleOrNull()
+        val canTrashAll = entries.all { com.rootfiles.app.fs.Trash.canTrash(it.path) }
+        if (canTrashAll) {
+            val question = if (one == null) {
+                "Move ${entries.size} items to Trash?"
+            } else {
+                "Move \"${one.name}\" to Trash?"
+            }
+            Dialogs.builder(activity)
+                .setTitle("Trash")
+                .setMessage(question)
+                .setPositiveButton("Move to Trash") { _, _ ->
+                    background({
+                        entries.forEach { com.rootfiles.app.fs.Trash.trash(it.path) }
+                    }) { result ->
+                        result.fold(
+                            { activity.toast(if (one == null) "Moved to Trash" else "Moved \"${one.name}\" to Trash") },
+                            { err -> Dialogs.message(activity, "Couldn't move to Trash", err.message ?: "Failed") },
+                        )
+                        activity.reload()
+                    }
+                }
+                .setNeutralButton("Delete permanently") { _, _ ->
+                    Dialogs.confirm(
+                        activity,
+                        "Delete permanently",
+                        if (one == null) "Delete ${entries.size} items for good?" else "Delete \"${one.name}\" for good?",
+                    ) { ensureWritable(entries[0].path) { Transfer.delete(entries) } }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
         val question = when {
             one == null -> "Delete ${entries.size} items for good?"
             one.isDir && !one.isLink -> "Delete the folder \"${one.name}\" and everything inside it?"

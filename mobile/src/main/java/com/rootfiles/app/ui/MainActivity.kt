@@ -415,6 +415,13 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             else -> "$safCount folders saved"
         }
         places.add(DrawerMenu.Item("Other storage", R.drawable.ic_storage, safLabel) { safPlaces() })
+        val trashCount = com.rootfiles.app.fs.Trash.count()
+        val trashLabel = when (trashCount) {
+            0 -> "Empty"
+            1 -> "1 item"
+            else -> "$trashCount items"
+        }
+        places.add(DrawerMenu.Item("Trash", R.drawable.ic_delete, trashLabel) { showTrash() })
         menu.section("Places", places)
         val runningOps = com.rootfiles.app.ops.Operations.jobs().count { !it.finished }
         if (runningOps > 0) {
@@ -931,6 +938,52 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     private fun newServer() = editServer(null)
 
     // --- SAF storage providers -------------------------------------------------------
+
+    private fun showTrash() {
+        background({ com.rootfiles.app.fs.Trash.list() }) { result ->
+            if (isFinishing || isDestroyed) return@background
+            val items = result.getOrDefault(emptyList())
+            if (items.isEmpty()) {
+                toast("Trash is empty")
+                return@background
+            }
+            val choices = items.map { item ->
+                Dialogs.Choice("${item.name} — ${item.originalPath}", R.drawable.ic_delete) {
+                    Dialogs.builder(this)
+                        .setTitle(item.name)
+                        .setMessage("Original location:\n${item.originalPath}\n\nDeleted: ${item.deletedAt}")
+                        .setPositiveButton("Restore") { _, _ ->
+                            background({ com.rootfiles.app.fs.Trash.restore(item) }) { res ->
+                                res.fold(
+                                    { toast("Restored ${item.name}") },
+                                    { err -> Dialogs.message(this, "Couldn't restore", err.message ?: "Failed") },
+                                )
+                                buildDrawer()
+                                reload()
+                            }
+                        }
+                        .setNegativeButton("Delete permanently") { _, _ ->
+                            Dialogs.confirm(this, "Delete permanently", "Delete \"${item.name}\" for good?") {
+                                background({ com.rootfiles.app.fs.Trash.deletePermanently(item) }) {
+                                    toast("Deleted ${item.name}")
+                                    buildDrawer()
+                                }
+                            }
+                        }
+                        .setNeutralButton("Cancel", null)
+                        .show()
+                }
+            } + Dialogs.Choice("Empty Trash (${items.size})", R.drawable.ic_delete) {
+                Dialogs.confirm(this, "Empty Trash", "Permanently delete all ${items.size} items in Trash?") {
+                    background({ com.rootfiles.app.fs.Trash.empty() }) {
+                        toast("Trash emptied")
+                        buildDrawer()
+                    }
+                }
+            }
+            Dialogs.choose(this, "Trash", choices)
+        }
+    }
 
     private fun safPlaces() {
         val saved = Store.safPlaces()
