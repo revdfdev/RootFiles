@@ -62,8 +62,11 @@ class OpService : Service(), Operations.Listener {
             else -> first.title
         }
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE,
+            this, 0,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_SHOW_PROGRESS, true),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_copy)
@@ -101,6 +104,7 @@ class OpService : Service(), Operations.Listener {
         private const val WAKE_LIMIT = 6 * 60 * 60 * 1000L
         private const val ACTION_CANCEL = "com.rootfiles.app.CANCEL_OP"
         private const val EXTRA_JOB_ID = "job_id"
+        const val EXTRA_SHOW_PROGRESS = "show_progress"
 
         fun start(context: Context) {
             try {

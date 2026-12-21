@@ -32,6 +32,11 @@ class OperationWatcher(
 
     fun start() = Operations.addListener(this)
 
+    fun showAll() {
+        hidden.clear()
+        Operations.changed()
+    }
+
     fun stop() {
         Operations.removeListener(this)
         closeProgress()

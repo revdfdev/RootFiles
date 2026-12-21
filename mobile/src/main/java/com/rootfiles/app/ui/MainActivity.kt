@@ -287,6 +287,10 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
 
     private fun handle(intent: Intent?) {
         intent ?: return
+        if (intent.getBooleanExtra(com.rootfiles.app.ops.OpService.EXTRA_SHOW_PROGRESS, false)) {
+            intent.removeExtra(com.rootfiles.app.ops.OpService.EXTRA_SHOW_PROGRESS)
+            watcher.showAll()
+        }
         val shortcut = intent.getStringExtra(EXTRA_PATH)
         val data = intent.data
         if (intent.action != Intent.ACTION_VIEW) return
@@ -412,6 +416,14 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
         places.add(DrawerMenu.Item("Other storage", R.drawable.ic_storage, safLabel) { safPlaces() })
         menu.section("Places", places)
+        val runningOps = com.rootfiles.app.ops.Operations.jobs().count { !it.finished }
+        if (runningOps > 0) {
+            val detail = if (runningOps == 1) "1 running" else "$runningOps running"
+            menu.section(
+                "Operations",
+                listOf(DrawerMenu.Item("Show progress", R.drawable.ic_copy, detail) { watcher.showAll() }),
+            )
+        }
         val networkItems = Store.savedServers().map { server ->
             val connected = isServerConnected(server)
             DrawerMenu.Item(
