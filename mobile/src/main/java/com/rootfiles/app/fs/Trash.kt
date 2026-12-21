@@ -24,6 +24,7 @@ data class TrashItem(
 object Trash {
     private const val HEADER = "[Trash Info]"
     private const val TRASH_DIR = ".Trash"
+    private const val MAX_TRASHINFO_BYTES = 16L * 1024
 
     fun rootDir(storage: String = Paths.sharedStorage()): File = File(storage, TRASH_DIR)
 
@@ -116,6 +117,7 @@ object Trash {
         return infoDir.listFiles { f -> f.isFile && f.name.endsWith(".trashinfo") }
             .orEmpty()
             .mapNotNull { info ->
+                if (info.length() > MAX_TRASHINFO_BYTES) return@mapNotNull null
                 val id = info.name.removeSuffix(".trashinfo")
                 if (!Paths.isSafeEntryName(id)) return@mapNotNull null
                 val data = File(filesDir, id)
