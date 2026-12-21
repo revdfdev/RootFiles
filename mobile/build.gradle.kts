@@ -80,6 +80,7 @@ dependencies {
     // Network (SMB 2/3, SFTP, FTP/FTPS) folders; WebDAV uses Android's HTTP client
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("com.hierynomus:sshj:0.39.0")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
     implementation("commons-net:commons-net:3.11.1")
     implementation("org.slf4j:slf4j-nop:2.0.16")
 

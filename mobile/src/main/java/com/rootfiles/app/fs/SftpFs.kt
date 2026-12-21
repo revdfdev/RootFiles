@@ -26,6 +26,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import net.schmizz.sshj.sftp.OpenMode
 import net.schmizz.sshj.sftp.Response
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import java.security.Security
 
 /** Thrown when connecting to an SFTP host whose key has not been accepted yet. */
 class HostKeyUnknown(
@@ -66,10 +68,13 @@ object SftpFs : FileSystem {
     private val generations = ConcurrentHashMap<String, AtomicInteger>()
 
     init {
-        // Android ships a stripped built-in "BC" provider that lacks X25519/SHA-256.
-        // Tell sshj to use the platform default providers (Conscrypt) instead of "BC".
+        // Android ships a stripped built-in "BC" provider lacking X25519, SHA-256 and
+        // PBKDF-OpenSSL (needed to decrypt PEM private keys). Replace it at lowest priority
+        // with the bundled BouncyCastleProvider so Conscrypt stays default for Android TLS.
+        Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME)
+        Security.addProvider(BouncyCastleProvider())
         SecurityUtils.setRegisterBouncyCastle(false)
-        SecurityUtils.setSecurityProvider(null)
+        SecurityUtils.setSecurityProvider(BouncyCastleProvider.PROVIDER_NAME)
     }
 
     private fun lockFor(serverId: String): Any = locks.computeIfAbsent(serverId) { Any() }
