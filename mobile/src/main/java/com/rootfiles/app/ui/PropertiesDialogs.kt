@@ -57,6 +57,11 @@ object PropertiesDialogs {
         Dialogs.builder(context).setTitle("Details")
             .setView(ScrollView(context).apply { addView(view) })
             .setPositiveButton("OK", null)
+            .apply {
+                if (!entry.isDir) {
+                    setNeutralButton("Verify hash") { _, _ -> verifyHash(context, entry) }
+                }
+            }
             .setOnDismissListener { open.set(false) }
             .show()
 
@@ -111,8 +116,45 @@ object PropertiesDialogs {
         return total
     }
 
-    /** MD5 for older download pages, SHA-256 for checking a file hasn't been tampered with. */
-    private val checksums = listOf("MD5", "SHA-256")
+    /** MD5/SHA-1 for older download pages, SHA-256/SHA-512 for checking a file hasn't been tampered with. */
+    private val checksums = listOf("MD5", "SHA-1", "SHA-256", "SHA-512")
+
+    /** Constant-time comparison of an expected hex hash against [actualHex]. */
+    internal fun hashesMatch(expected: String, actualHex: String): Boolean {
+        val clean = expected.trim().lowercase().replace(" ", "")
+        if (clean.isEmpty()) return false
+        return MessageDigest.isEqual(clean.toByteArray(Charsets.US_ASCII), actualHex.lowercase().toByteArray(Charsets.US_ASCII))
+    }
+
+    private fun verifyHash(context: Context, entry: FileEntry) {
+        Dialogs.input(context, "Verify hash", "Paste MD5, SHA-1, SHA-256, or SHA-512") { pasted ->
+            val expected = pasted.trim().replace(" ", "").replace(":", "")
+            val isHex = expected.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+            val algorithm = if (!isHex) null else when (expected.length) {
+                32 -> "MD5"
+                40 -> "SHA-1"
+                64 -> "SHA-256"
+                128 -> "SHA-512"
+                else -> null
+            }
+            if (algorithm == null) {
+                context.toast("Paste a valid MD5, SHA-1, SHA-256, or SHA-512 hex hash")
+                return@input
+            }
+            background({ Fs.of(entry.path).read(entry.path).use { checksum(it, algorithm) } }) { result ->
+                result.fold(
+                    { actual ->
+                        if (hashesMatch(expected, actual)) {
+                            Dialogs.message(context, "$algorithm match", "The file matches the expected $algorithm checksum.")
+                        } else {
+                            Dialogs.message(context, "$algorithm mismatch", "Expected:\n$expected\n\nActual:\n$actual")
+                        }
+                    },
+                    { err -> Dialogs.message(context, "Couldn't verify hash", err.message ?: "Failed") },
+                )
+            }
+        }
+    }
 
     /** Hex digest of [input]; stops early once [open] turns false. */
     internal fun checksum(input: InputStream, algorithm: String, open: () -> Boolean = { true }): String {
