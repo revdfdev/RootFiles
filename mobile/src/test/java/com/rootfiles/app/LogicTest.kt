@@ -1058,4 +1058,109 @@ class LogicTest {
         assertTrue(runCatching { ArchiveKind.openSingle("bad.gz", badGzip) }.isFailure)
         assertTrue("raw stream should be closed on openSingle failure", closed)
     }
+
+    @Test fun networkUriAndPaths() {
+        val sftp = com.rootfiles.app.fs.NetworkUri.parse("sftp://alice@example.com:2222/home/alice")
+        assertEquals(com.rootfiles.app.data.ServerProtocol.SFTP, sftp?.protocol)
+        assertEquals("alice", sftp?.user)
+        assertEquals("example.com", sftp?.host)
+        assertEquals(2222, sftp?.port)
+        assertEquals("home/alice", sftp?.share)
+
+        val smb = com.rootfiles.app.fs.NetworkUri.parse("smb://WORK;bob@nas.local/media/movies")
+        assertEquals(com.rootfiles.app.data.ServerProtocol.SMB, smb?.protocol)
+        assertEquals("WORK", smb?.domain)
+        assertEquals("bob", smb?.user)
+        assertEquals("nas.local", smb?.host)
+        assertEquals(445, smb?.port)
+        assertEquals("media/movies", smb?.share)
+
+        val davs = com.rootfiles.app.fs.NetworkUri.parse("https://dav.example.com/files")
+        assertEquals(com.rootfiles.app.data.ServerProtocol.WEBDAVS, davs?.protocol)
+        assertEquals(443, davs?.port)
+        assertEquals("files", davs?.share)
+
+        assertNull(com.rootfiles.app.fs.NetworkUri.parse("not-a-uri"))
+
+        assertEquals("abc", Paths.networkServerId("sftp://abc/home"))
+        assertEquals("sftp://", Paths.networkScheme("sftp://abc/home"))
+        assertTrue(Paths.isNetwork("dav://id1/docs"))
+        assertNull(Paths.parent("sftp://abc"))
+        assertEquals("sftp://abc", Paths.parent("sftp://abc/home"))
+        assertEquals("sftp://abc/home", Paths.parent("sftp://abc/home/docs"))
+    }
+
+    @Test fun serverPathAndSubtitle() {
+        val smb = com.rootfiles.app.data.Server("id1", "NAS", "nas", "media", "", "bob", "")
+        assertEquals("smb://id1/media", smb.path)
+        assertEquals("SMB · //nas/media", smb.subtitle)
+
+        val sftp = com.rootfiles.app.data.Server(
+            "id2", "Box", "box.local", "var/www", "", "alice", "",
+            protocol = com.rootfiles.app.data.ServerProtocol.SFTP,
+            port = 2222,
+        )
+        assertEquals("sftp://id2/var/www", sftp.path)
+        assertEquals("SFTP · alice@box.local:2222/var/www", sftp.subtitle)
+    }
+
+    @Test fun finishStreamWritePrefersStderrOverBrokenPipe() {
+        val fake = object : Process() {
+            override fun getOutputStream() = java.io.ByteArrayOutputStream()
+            override fun getInputStream() = java.io.ByteArrayInputStream(ByteArray(0))
+            override fun getErrorStream() = java.io.ByteArrayInputStream("Refusing to write through a link\n".toByteArray())
+            override fun waitFor() = 1
+            override fun exitValue() = 1
+            override fun destroy() {}
+        }
+        val err = runCatching {
+            com.rootfiles.app.fs.RootFs.finishStreamWrite(fake, "/tmp/link") {
+                throw java.io.IOException("Broken pipe")
+            }
+        }.exceptionOrNull()
+        assertEquals("Refusing to write through a link", err?.message)
+    }
+
+    @Test fun networkSecurityGuards() {
+        // SFTP host-key check rejects blank and mismatched fingerprints
+        assertFalse(com.rootfiles.app.fs.SftpFs.verifyHostKey("", "SHA256:abc"))
+        assertFalse(com.rootfiles.app.fs.SftpFs.verifyHostKey("SHA256:abc", "SHA256:xyz"))
+        assertTrue(com.rootfiles.app.fs.SftpFs.verifyHostKey("SHA256:abc", "SHA256:abc"))
+
+        // WebDAV formats raw IPv6 literals with brackets
+        assertEquals("[::1]", com.rootfiles.app.fs.WebDavFs.formatHost("::1"))
+        assertEquals("[::1]", com.rootfiles.app.fs.WebDavFs.formatHost("[::1]"))
+        assertEquals("dav.example.com", com.rootfiles.app.fs.WebDavFs.formatHost("dav.example.com"))
+
+        // WebDAV PROPFIND stream rejects payloads exceeding limit
+        val over = com.rootfiles.app.fs.WebDavFs.boundedStream(java.io.ByteArrayInputStream(ByteArray(10)), 4)
+        assertEquals(4, over.read(ByteArray(4)))
+        assertTrue(runCatching { over.read() }.exceptionOrNull() is java.io.IOException)
+
+        // Store.keptPassword preserves unreadable stored ciphertext when edit form passes empty/null
+        val unreadable = com.rootfiles.app.data.StoredPassword(
+            com.rootfiles.app.data.PasswordForm.CURRENT, "cipher-bytes", null,
+        )
+        assertEquals(
+            "secret256" to "cipher-bytes",
+            com.rootfiles.app.data.Store.keptPassword("", unreadable) { error("should not reseal") },
+        )
+        assertEquals(
+            "secret256" to "cipher-bytes",
+            com.rootfiles.app.data.Store.keptPassword(null, unreadable) { error("should not reseal") },
+        )
+
+        // Host validation blocks URL authority/path/header injection characters
+        assertTrue(com.rootfiles.app.fs.NetworkUri.isValidHost("nas.local"))
+        assertTrue(com.rootfiles.app.fs.NetworkUri.isValidHost("::1"))
+        assertFalse(com.rootfiles.app.fs.NetworkUri.isValidHost("evil.com#@good.com"))
+        assertFalse(com.rootfiles.app.fs.NetworkUri.isValidHost("good.com/evil"))
+        assertFalse(com.rootfiles.app.fs.NetworkUri.isValidHost("good.com?a=1"))
+        assertFalse(com.rootfiles.app.fs.NetworkUri.isValidHost("good.com\r\nX-Test: 1"))
+
+        // WebDAV bearer token rejects CR/LF and NUL injection
+        assertTrue(com.rootfiles.app.fs.WebDavFs.isSafeToken("abc.def-123"))
+        assertFalse(com.rootfiles.app.fs.WebDavFs.isSafeToken("abc\r\nX-Evil: 1"))
+        assertFalse(com.rootfiles.app.fs.WebDavFs.isSafeToken("abc\u0000def"))
+    }
 }
