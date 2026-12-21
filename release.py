@@ -58,15 +58,30 @@ def main():
     if not tools:
         raise SystemExit("The Android build tools are not installed.")
     signer = tools[-1] / ("apksigner.bat" if windows else "apksigner")
-    unsigned = HERE / "mobile" / "build" / "outputs" / "apk" / "release" / "mobile-release-unsigned.apk"
-    signed = HERE / "dist" / f"root-files-{version}-release.apk"
-    signed.parent.mkdir(exist_ok=True)
+    release_dir = HERE / "mobile" / "build" / "outputs" / "apk" / "release"
+    candidates = sorted(release_dir.glob("mobile-*-release-unsigned.apk"))
+    if not candidates:
+        legacy = release_dir / "mobile-release-unsigned.apk"
+        if not legacy.exists():
+            raise SystemExit(f"No unsigned release APKs found in {release_dir}.")
+        candidates = [legacy]
     secret = ["--ks-pass", "env:RF_KEY_PASSWORD"] if from_env else []
-    run(signer, "sign", "--ks", key, "--ks-key-alias", ALIAS, *secret, "--out", signed, unsigned)
-    run(signer, "verify", "--print-certs", signed)
-    # a side file apksigner writes for newer signature schemes; the release doesn't need it
-    Path(str(signed) + ".idsig").unlink(missing_ok=True)
-    print(f"\nSigned app: {signed}\nUpload this file to the GitHub release tagged v{version}.")
+    signed_files = []
+    for unsigned in candidates:
+        match = re.fullmatch(r"mobile-(.+)-release-unsigned\.apk", unsigned.name)
+        abi = match.group(1) if match else "universal"
+        out_name = f"root-files-{version}-release.apk" if abi == "universal" else f"root-files-{version}-{abi}-release.apk"
+        signed = HERE / "dist" / out_name
+        signed.parent.mkdir(exist_ok=True)
+        run(signer, "sign", "--ks", key, "--ks-key-alias", ALIAS, *secret, "--out", signed, unsigned)
+        run(signer, "verify", "--print-certs", signed)
+        # a side file apksigner writes for newer signature schemes; the release doesn't need it
+        Path(str(signed) + ".idsig").unlink(missing_ok=True)
+        signed_files.append(signed)
+    print(f"\nSigned {len(signed_files)} APK(s) for v{version}:")
+    for path in signed_files:
+        print(f"  {path}")
+    print(f"Upload these files to the GitHub release tagged v{version}.")
 
 
 if __name__ == "__main__":
