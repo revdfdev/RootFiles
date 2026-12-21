@@ -8,7 +8,7 @@ import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import java.io.InputStream
 
 enum class ArchiveKind(private val endings: List<String>) {
-    ZIP(listOf(".zip", ".jar", ".apk", ".zip.001")),
+    ZIP(listOf(".zip", ".jar", ".apk", ".apks", ".xapk", ".apkm", ".zip.001")),
     TAR(listOf(".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst")),
     RAR(listOf(".rar", ".part1.rar")),
     SEVEN_Z(listOf(".7z", ".7z.001")),

@@ -72,6 +72,7 @@ object Opener {
     fun open(activity: MainActivity, entry: FileEntry) {
         when {
             entry.extension == "apk" -> installer(activity, entry)
+            ApkInstaller.isSplitBundle(entry) -> splitInstaller(activity, entry)
             ArchiveKind.of(entry.name) != null -> activity.browseArchive(entry)
             isScript(entry) -> script(activity, entry)
             isDatabase(entry) -> database(activity, entry)
@@ -245,6 +246,15 @@ object Opener {
         Dialogs.builder(activity).setTitle("App package")
             .setMessage("Install this app, or look inside it?")
             .setPositiveButton("Install") { _, _ -> external(activity, entry, APK_MIME) }
+            .setNeutralButton("Look inside") { _, _ -> activity.browseArchive(entry) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun splitInstaller(activity: MainActivity, entry: FileEntry) {
+        Dialogs.builder(activity).setTitle("Split app package")
+            .setMessage("Install this app bundle, or look inside it?")
+            .setPositiveButton("Install") { _, _ -> ApkInstaller.install(activity, entry) }
             .setNeutralButton("Look inside") { _, _ -> activity.browseArchive(entry) }
             .setNegativeButton("Cancel", null)
             .show()
