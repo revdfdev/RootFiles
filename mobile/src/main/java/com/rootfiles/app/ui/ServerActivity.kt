@@ -309,7 +309,7 @@ class ServerActivity : PageActivity() {
                             .setNegativeButton("Cancel") { _, _ -> showStatus("Host key not trusted", error = true) }
                             .show()
                     } else {
-                        showStatus(err.message ?: "Connection failed", error = true)
+                        showStatus(friendlyError(err), error = true)
                     }
                 },
             )
@@ -324,6 +324,34 @@ class ServerActivity : PageActivity() {
             setResult(RESULT_OK, Intent().putExtra(EXTRA_SERVER_ID, saved.id))
             finish()
         }
+    }
+
+    private fun friendlyError(err: Throwable): String {
+        val chain = generateSequence(err) { it.cause }.take(6).toList()
+        for (t in chain) {
+            when (t) {
+                is java.security.cert.CertPathValidatorException ->
+                    return "Server certificate is not trusted"
+                is javax.net.ssl.SSLPeerUnverifiedException ->
+                    return "Server certificate does not match host name"
+                is java.net.UnknownHostException ->
+                    return "Could not find that server"
+                is java.net.ConnectException ->
+                    return "Connection refused — check host and port"
+                is java.net.SocketTimeoutException ->
+                    return "Connection timed out"
+                is net.schmizz.sshj.userauth.UserAuthException ->
+                    return "Sign-in failed — check user name, password, or key passphrase"
+            }
+            val msg = t.message.orEmpty()
+            if (msg.contains("Trust anchor for certification path not found", ignoreCase = true)) {
+                return "Server certificate is not trusted"
+            }
+            if (msg.contains("Exhausted available authentication methods", ignoreCase = true)) {
+                return "Sign-in failed — check user name, password, or key passphrase"
+            }
+        }
+        return err.message?.takeIf { it.isNotBlank() } ?: "Connection failed"
     }
 
     private fun forgetAll(serverId: String) {
