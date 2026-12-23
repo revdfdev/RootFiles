@@ -18,7 +18,12 @@ android {
     // Release builds come out unsigned: release.py signs them for GitHub, F-Droid signs its own
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             vcsInfo {
                 include = false
             }
@@ -58,6 +63,8 @@ android {
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
+                "org/bouncycastle/pqc/**",
+                "org/bouncycastle/**/CertPathReviewerMessages*.properties",
             )
         }
     }
