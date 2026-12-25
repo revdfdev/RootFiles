@@ -1,0 +1,3 @@
+- Enable R8 code shrinking, obfuscation, and resource shrinking for release builds, cutting APK sizes roughly in half (9–10 MB per-ABI, 16 MB universal).
+- Trim unused intermediate weights from bundled Fira Code and Ubuntu fonts.
+- Strip unused BouncyCastle post-quantum and message-bundle resources from release APKs.
