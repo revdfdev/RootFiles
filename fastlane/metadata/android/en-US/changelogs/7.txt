@@ -1,0 +1,3 @@
+- Self-signed TLS certificate trust (TOFU) for FTPS and WebDAV HTTPS: inspect subject, issuer, validity, and SHA-256 fingerprint before trusting, refuse changed certificates, and revoke pinned certificates in Edit server.
+- Cleaner Nautilus/Nemo-style side drawer with quick folders (Downloads, Documents, Pictures, Music, Movies) and single-line active highlights.
+- Pin any folder to the sidebar from the overflow menu or selection menu, with confirmation before removing pinned items.

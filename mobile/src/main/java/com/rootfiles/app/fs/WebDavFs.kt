@@ -92,6 +92,10 @@ object WebDavFs : FileSystem {
             // Never auto-follow redirects so Authorization headers cannot leak to another host or downgrade to HTTP
             instanceFollowRedirects = false
             requestMethod = method
+            if (this is HttpsURLConnection) {
+                sslSocketFactory = TlsTrust.sslSocketFactory(target.server)
+                hostnameVerifier = TlsTrust.hostnameVerifier(target.server)
+            }
             authHeader(target.server)?.let { setRequestProperty("Authorization", it) }
         }
         active.add(target.server.id)
@@ -114,11 +118,11 @@ object WebDavFs : FileSystem {
             raw.connect(InetSocketAddress(target.server.host, target.server.port), CONNECT_TIMEOUT_MS)
             raw.soTimeout = READ_TIMEOUT_MS
             if (target.https) {
-                val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                val ssl = TlsTrust.sslSocketFactory(target.server)
                     .createSocket(raw, target.server.host, target.server.port, true) as SSLSocket
                 sslSocket = ssl
                 ssl.startHandshake()
-                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(target.server.host, ssl.session)) {
+                if (!TlsTrust.hostnameVerifier(target.server).verify(target.server.host, ssl.session)) {
                     throw SSLPeerUnverifiedException("Hostname ${target.server.host} not verified")
                 }
                 ssl
@@ -128,7 +132,7 @@ object WebDavFs : FileSystem {
         } catch (e: IOException) {
             runCatching { sslSocket?.close() }
             runCatching { raw.close() }
-            throw e
+            throw TlsTrust.unwrap(e)
         } catch (e: RuntimeException) {
             runCatching { sslSocket?.close() }
             runCatching { raw.close() }
@@ -275,7 +279,7 @@ object WebDavFs : FileSystem {
             }
         } catch (e: IOException) {
             conn.disconnect()
-            throw e
+            throw TlsTrust.unwrap(e)
         }
     }
 
@@ -302,7 +306,7 @@ object WebDavFs : FileSystem {
             }
         } catch (e: IOException) {
             conn.disconnect()
-            throw e
+            throw TlsTrust.unwrap(e)
         }
     }
 
@@ -317,6 +321,8 @@ object WebDavFs : FileSystem {
         val conn = connect(target, "DELETE")
         try {
             checkStatus(conn)
+        } catch (e: IOException) {
+            throw TlsTrust.unwrap(e)
         } finally {
             conn.disconnect()
         }

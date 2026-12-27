@@ -46,7 +46,7 @@ enum class Act(val label: String, val icon: Int = 0) {
     TAR("Compress to 7z / TAR…"),
     ZIP_THIS("Compress to ZIP"),
     TAR_THIS("Compress to 7z / TAR…"),
-    BOOKMARK("Save this place"),
+    BOOKMARK("Pin to sidebar"),
     SHORTCUT("Add to home screen"),
     COPY_PATH("Copy location"),
     PARENT("Show in its folder"),
@@ -126,8 +126,14 @@ class FileActions(private val activity: MainActivity) {
             Act.PERMISSIONS -> ensureWritable(first.path) { PropertiesDialogs.permissions(activity, entries, reload) }
             Act.PROPERTIES -> PropertiesDialogs.properties(activity, first)
             Act.BOOKMARK -> {
-                Store.addBookmark(Bookmark(first.name, first.path, first.isDir))
-                activity.toast("Place saved")
+                val alreadySaved = Store.bookmarks().any { it.path == first.path }
+                if (alreadySaved) {
+                    Store.saveBookmarks(Store.bookmarks().filter { it.path != first.path })
+                    activity.toast("Removed from sidebar")
+                } else {
+                    Store.addBookmark(Bookmark(first.name, first.path, first.isDir))
+                    activity.toast("Pinned to sidebar")
+                }
             }
             Act.SEND -> Opener.send(activity, entries)
             Act.VIEW_TEXT -> Opener.text(activity, first, readOnly = true)

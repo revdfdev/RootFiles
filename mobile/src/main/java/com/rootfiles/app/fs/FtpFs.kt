@@ -12,12 +12,9 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.security.KeyStore
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509TrustManager
 
 /** FTP and FTPS (explicit/implicit TLS) file system backed by Apache Commons Net. */
 object FtpFs : FileSystem {
@@ -31,15 +28,6 @@ object FtpFs : FileSystem {
 
     private fun lockFor(serverId: String): Any = locks.computeIfAbsent(serverId) { Any() }
     private fun genFor(serverId: String): AtomicInteger = generations.computeIfAbsent(serverId) { AtomicInteger(0) }
-
-    // Commons Net's default FTPS trust manager only checks certificate validity dates,
-    // not the CA trust chain. Use the platform default X509TrustManager so untrusted
-    // and self-signed certificates are rejected.
-    private val systemTrustManager: X509TrustManager by lazy {
-        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        factory.init(null as KeyStore?)
-        factory.trustManagers.filterIsInstance<X509TrustManager>().first()
-    }
 
     private fun open(path: String): Location {
         val rest = path.removePrefix(Paths.FTP).trimStart('/')
@@ -69,12 +57,12 @@ object FtpFs : FileSystem {
 
             val client = when (server.protocol) {
                 ServerProtocol.FTPS -> FTPSClient("TLS", false).apply {
-                    trustManager = systemTrustManager
-                    setEndpointCheckingEnabled(true)
+                    trustManager = TlsTrust.trustManager(server)
+                    setEndpointCheckingEnabled(server.hostFingerprint.isEmpty())
                 }
                 ServerProtocol.FTPS_IMPLICIT -> FTPSClient("TLS", true).apply {
-                    trustManager = systemTrustManager
-                    setEndpointCheckingEnabled(true)
+                    trustManager = TlsTrust.trustManager(server)
+                    setEndpointCheckingEnabled(server.hostFingerprint.isEmpty())
                 }
                 else -> FTPClient()
             }
@@ -117,7 +105,7 @@ object FtpFs : FileSystem {
                 return Location(client, remotePath, lock)
             } catch (e: IOException) {
                 closeQuietly(client)
-                throw e
+                throw TlsTrust.unwrap(e)
             } catch (e: RuntimeException) {
                 closeQuietly(client)
                 throw IOException(e.message ?: "FTP error", e)

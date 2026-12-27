@@ -36,14 +36,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.isVisible
 import androidx.drawerlayout.widget.DrawerLayout
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
 import com.rootfiles.app.BuildInfo
 import com.rootfiles.app.R
+import com.rootfiles.app.data.Bookmark
 import com.rootfiles.app.data.Prefs
 import com.rootfiles.app.data.SafPlace
 import com.rootfiles.app.data.Server
@@ -53,15 +51,15 @@ import com.rootfiles.app.data.Store
 import com.rootfiles.app.data.TabKind
 import com.rootfiles.app.data.ViewMode
 import com.rootfiles.app.databinding.ActivityMainBinding
-import com.rootfiles.app.databinding.PageBrowserBinding
 import com.rootfiles.app.fs.ArchiveFs
 import com.rootfiles.app.fs.EntryComparator
 import com.rootfiles.app.fs.FileEntry
 import com.rootfiles.app.fs.Format
 import com.rootfiles.app.fs.Fs
-import com.rootfiles.app.fs.FtpFs
 import com.rootfiles.app.fs.HostKeyChanged
 import com.rootfiles.app.fs.HostKeyUnknown
+import com.rootfiles.app.fs.TlsCertChanged
+import com.rootfiles.app.fs.TlsCertUnknown
 import com.rootfiles.app.fs.Mount
 import com.rootfiles.app.fs.Mounts
 import com.rootfiles.app.fs.NetworkUri
@@ -69,9 +67,7 @@ import com.rootfiles.app.fs.PasswordRequired
 import com.rootfiles.app.fs.Paths
 import com.rootfiles.app.fs.SafFs
 import com.rootfiles.app.fs.SftpFs
-import com.rootfiles.app.fs.SmbFs
 import com.rootfiles.app.fs.SortOrder
-import com.rootfiles.app.fs.WebDavFs
 import com.rootfiles.app.ops.ArchiveKind
 import com.rootfiles.app.ops.Cancelled
 import com.rootfiles.app.ops.Transfer
@@ -82,16 +78,34 @@ import com.rootfiles.app.theme.ThemeActivity
 import com.rootfiles.app.theme.dp
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class MainActivity : BaseActivity(), FileAdapter.Events {
     private lateinit var views: ActivityMainBinding
     private lateinit var actions: FileActions
     private lateinit var watcher: OperationWatcher
-    private val pages = Pages()
-    private val holders = HashMap<Long, PageHolder>()
+    private val network by lazy {
+        NetworkPrompts(
+            activity = this,
+            onOpenTab = { kind, title, path -> openTab(kind, title, path) },
+            onEditServer = { server -> editServer(server) },
+            onReloadTab = { tab -> load(tab) },
+            onShowTab = { tabId -> pages.show(tabId) },
+            onRefreshDrawer = { buildDrawer() },
+            onToast = { message -> toast(message) },
+            onRunBackground = { work, done -> background(work) { done() } },
+        )
+    }
+    private val pages by lazy {
+        TabPageAdapter(
+            context = this,
+            events = this,
+            onLoad = { tab, quiet -> load(tab, quiet) },
+            onGrantAccess = { grantStorageAccess() },
+            onStartRoot = { startRoot() },
+            onRetryShizuku = { tab -> retryShizuku(tab) },
+            onOpenShizuku = { ShizukuAccess.launchIntent(this)?.let { startActivity(it) } },
+        )
+    }
     private var mediator: TabLayoutMediator? = null
     private var looks = ""
     private val hideTabs = Runnable { views.tabs.visibility = View.GONE }
@@ -117,7 +131,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         if (result.resultCode != RESULT_OK) return@registerForActivityResult
         val id = result.data?.getStringExtra(ServerActivity.EXTRA_SERVER_ID) ?: return@registerForActivityResult
         buildDrawer()
-        Store.savedServers().firstOrNull { it.id == id }?.let { openServer(it) }
+        Store.savedServers().firstOrNull { it.id == id }?.let { network.openServer(it) }
     }
 
     private val trashScreen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -126,8 +140,6 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             reload()
         }
     }
-
-    private val pendingAuthLatches = CopyOnWriteArraySet<CountDownLatch>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -148,7 +160,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         setupPager()
         setupButtons()
         onBackPressedDispatcher.addCallback(this, back)
-        SftpFs.promptHandler = ::askSftpInteractive
+        SftpFs.promptHandler = network::askSftpInteractive
         looks = looks()
         if (savedInstanceState == null) {
             handle(intent)
@@ -380,86 +392,126 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         }
         val storage = Session.storagePath()
         val (used, free) = Mounts.space(storage) ?: (0L to 0L)
+        val currentPath = Session.tab?.path.orEmpty()
         menu.header(
-            access, { startActivity(Intent(this, SettingsActivity::class.java)) },
-            used, used + free, "${Format.size(free)} free of ${Format.size(used + free)}",
-        )
-        menu.tiles(
-            listOf(
+            access = access,
+            onAccess = { startActivity(Intent(this, SettingsActivity::class.java)) },
+            space = "${Format.size(free)} free of ${Format.size(used + free)}",
+            actions = listOf(
                 DrawerMenu.Item("Find files", R.drawable.ic_search) { search() },
                 DrawerMenu.Item("Add", R.drawable.ic_add) { showNew() },
-                DrawerMenu.Item("Start folder", R.drawable.ic_home) { goHome() },
             ),
         )
+
         val places = mutableListOf(
-            DrawerMenu.Item("Phone storage", R.drawable.ic_storage, storage) { showTab(TabKind.STORAGE, "Phone", storage) },
-            DrawerMenu.Item("Whole device", R.drawable.ic_root, "From the top folder, /") { showTab(TabKind.ROOT, "Device", "/") },
+            DrawerMenu.Item(
+                name = "Home",
+                icon = R.drawable.ic_home,
+                active = currentPath == storage,
+            ) { showTab(TabKind.STORAGE, "Phone", storage) },
         )
-        if (Prefs.externalSdPath.isNotEmpty() || volumes(usb = false).isNotEmpty()) {
-            places.add(DrawerMenu.Item("Memory card", R.drawable.ic_sd) { openVolume(usb = false) })
+        val quickFolders = listOf(
+            Triple("Downloads", "Download", R.drawable.ft_folder),
+            Triple("Documents", "Documents", R.drawable.ft_doc),
+            Triple("Pictures", "Pictures", R.drawable.ft_image),
+            Triple("Music", "Music", R.drawable.ft_music),
+            Triple("Movies", "Movies", R.drawable.ft_video),
+        )
+        val quickPaths = mutableSetOf(storage)
+        for ((label, folderName, icon) in quickFolders) {
+            val folderPath = "$storage/$folderName"
+            if (File(folderPath).isDirectory) {
+                quickPaths.add(folderPath)
+                places.add(
+                    DrawerMenu.Item(
+                        name = label,
+                        icon = icon,
+                        active = currentPath == folderPath,
+                    ) { openPath(folderPath) },
+                )
+            }
         }
-        if (volumes(usb = true).isNotEmpty()) {
-            places.add(DrawerMenu.Item("USB storage", R.drawable.ic_usb) { openVolume(usb = true) })
-        }
-        val safCount = Store.safPlaces().size
-        val safLabel = when (safCount) {
-            0 -> "Add a storage provider"
-            1 -> "1 folder saved"
-            else -> "$safCount folders saved"
-        }
-        places.add(DrawerMenu.Item("Other storage", R.drawable.ic_storage, safLabel) { safPlaces() })
+        Store.bookmarks()
+            .filter { it.path !in quickPaths }
+            .forEach { mark ->
+                val icon = if (mark.isDir) R.drawable.ft_folder else R.drawable.ic_file
+                val promptRemove = {
+                    Dialogs.confirm(this, "Remove from sidebar", "Remove ${mark.name} from sidebar?") {
+                        Store.saveBookmarks(Store.bookmarks().filter { it.path != mark.path })
+                        toast("Removed ${mark.name} from sidebar")
+                        buildDrawer()
+                    }
+                }
+                places.add(
+                    DrawerMenu.Item(
+                        name = mark.name,
+                        icon = icon,
+                        active = currentPath == mark.path,
+                        actionIcon = R.drawable.ic_close,
+                        actionLabel = "Remove ${mark.name} from sidebar",
+                        onAction = promptRemove,
+                        onLongClick = promptRemove,
+                    ) { openPath(mark.path) },
+                )
+            }
         val trashCount = com.rootfiles.app.fs.Trash.count()
-        val trashLabel = when (trashCount) {
-            0 -> "Empty"
-            1 -> "1 item"
-            else -> "$trashCount items"
-        }
-        places.add(DrawerMenu.Item("Trash", R.drawable.ic_delete, trashLabel) { showTrash() })
-        menu.section("Places", places)
+        val trashLabel = if (trashCount > 0) "Trash ($trashCount)" else "Trash"
+        places.add(DrawerMenu.Item(trashLabel, R.drawable.ic_delete) { showTrash() })
+        menu.section(null, places)
+
         val runningOps = com.rootfiles.app.ops.Operations.jobs().count { !it.finished }
         if (runningOps > 0) {
             val detail = if (runningOps == 1) "1 running" else "$runningOps running"
+            menu.divider()
             menu.section(
                 "Operations",
                 listOf(DrawerMenu.Item("Show progress", R.drawable.ic_copy, detail) { watcher.showAll() }),
             )
         }
+
+        menu.divider()
+        val devices = mutableListOf(
+            DrawerMenu.Item(
+                name = "Whole device",
+                icon = R.drawable.ic_root,
+                active = currentPath == "/",
+            ) { showTab(TabKind.ROOT, "Device", "/") },
+        )
+        if (Prefs.externalSdPath.isNotEmpty() || volumes(usb = false).isNotEmpty()) {
+            devices.add(DrawerMenu.Item("Memory card", R.drawable.ic_sd) { openVolume(usb = false) })
+        }
+        if (volumes(usb = true).isNotEmpty()) {
+            devices.add(DrawerMenu.Item("USB storage", R.drawable.ic_usb) { openVolume(usb = true) })
+        }
+        val safCount = Store.safPlaces().size
+        val safLabel = if (safCount > 0) "Other storage ($safCount)" else "Other storage"
+        devices.add(DrawerMenu.Item(safLabel, R.drawable.ic_storage) { safPlaces() })
+        menu.section("Devices", devices)
+
+        menu.divider()
         val networkItems = Store.savedServers().map { server ->
-            val connected = isServerConnected(server)
+            val connected = network.isConnected(server)
             DrawerMenu.Item(
                 name = server.name,
                 icon = R.drawable.ic_server,
                 detail = if (connected) "Connected · ${server.subtitle}" else server.subtitle,
+                active = currentPath.startsWith(server.path),
                 actionIcon = if (connected) R.drawable.ic_eject else null,
                 actionLabel = if (connected) "Disconnect ${server.name}" else null,
                 onAction = if (connected) {
                     {
-                        background({ disconnectServer(server) }) {
+                        background({ network.disconnect(server) }) {
                             toast("Disconnected ${server.name}")
                             buildDrawer()
                         }
                     }
                 } else null,
-                onLongClick = { serverMenu(server) },
+                onLongClick = { network.serverMenu(server) },
             ) {
-                openServer(server)
+                network.openServer(server)
             }
-        } + DrawerMenu.Item("Connect to server", R.drawable.ic_add, "SMB, SFTP, FTP/FTPS, WebDAV") {
-            newServer()
-        }
+        } + DrawerMenu.Item("Connect to server", R.drawable.ic_add) { newServer() }
         menu.section("Network", networkItems)
-        val saved = Store.bookmarks()
-        val shortlist = saved.take(4).map { mark ->
-            val icon = if (mark.isDir) R.drawable.ic_bookmark else R.drawable.ic_file
-            DrawerMenu.Item(mark.name, icon, mark.path) { openPath(mark.path) }
-        }
-        val all = if (saved.isEmpty()) "None yet" else "${saved.size} saved"
-        menu.section(
-            "Saved places",
-            shortlist + DrawerMenu.Item("Manage saved places", R.drawable.ic_edit, all) {
-                bookmarks.launch(Intent(this, BookmarksActivity::class.java))
-            },
-        )
         menu.footer(
             listOf(
                 DrawerMenu.Item("Themes", R.drawable.ic_palette) { startActivity(Intent(this, ThemeActivity::class.java)) },
@@ -650,7 +702,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             true
         }
         item("Reload") {
-            Paths.networkServerId(tab.path)?.let { forgetNetwork(it) }
+            Paths.networkServerId(tab.path)?.let { network.forget(it) }
             if (Paths.isSaf(tab.path)) SafFs.forget()
             load(tab)
         }
@@ -716,6 +768,19 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             resort()
         }
         item("Find files") { search() }
+        if (tab.kind != TabKind.SEARCH && !Paths.isArchive(tab.path)) {
+            val pinned = Store.bookmarks().any { it.path == tab.path }
+            item(if (pinned) "Remove from sidebar" else "Pin to sidebar") {
+                if (pinned) {
+                    Store.saveBookmarks(Store.bookmarks().filter { it.path != tab.path })
+                    toast("Removed from sidebar")
+                } else {
+                    val label = Paths.name(tab.path).ifEmpty { tab.path }
+                    Store.addBookmark(Bookmark(label, tab.path, isDir = true))
+                    toast("Pinned to sidebar")
+                }
+            }
+        }
         if (Paths.isArchive(tab.path)) item("Extract all…") { actions.unpack(Paths.splitArchive(tab.path).first) }
         val editableArchive = Paths.isArchive(tab.path) && ArchiveFs.isEditableZip(Paths.splitArchive(tab.path).first)
         if (Prefs.newItemsInMenu && tab.kind != TabKind.SEARCH && (!Paths.isArchive(tab.path) || editableArchive)) {
@@ -757,7 +822,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
 
     private fun redraw() {
         looks = looks()
-        holders.values.forEach { it.show() }
+        pages.showAll()
         updateChrome()
     }
 
@@ -765,7 +830,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
 
     private fun setupPager() {
         mediator?.detach()
-        holders.clear()
+        pages.clear()
         views.pager.adapter = pages
         views.pager.setCurrentItem(Session.current, false)
         views.pager.offscreenPageLimit = 1
@@ -787,7 +852,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         override fun onPageSelected(position: Int) {
             if (position == Session.current) return
             Session.tab?.selected?.clear()
-            holders[Session.tab?.id]?.show()
+            pages.show(Session.tab?.id)
             Session.current = position
             Session.tab?.let { load(it, quiet = true) }
             updateChrome()
@@ -836,7 +901,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         })
         choices.add(Dialogs.Choice("Tab: memory card", R.drawable.ic_sd) { openVolume(usb = false) })
         choices.add(Dialogs.Choice("Tab: USB drive", R.drawable.ic_usb) { openVolume(usb = true) })
-        choices.add(Dialogs.Choice("Tab: network server", R.drawable.ic_server) { servers() })
+        choices.add(Dialogs.Choice("Tab: network server", R.drawable.ic_server) { network.servers() })
         choices.add(Dialogs.Choice("Trash", R.drawable.ic_delete) { showTrash() })
         choices.add(Dialogs.Choice("Tab: other storage", R.drawable.ic_storage) { safPlaces() })
         choices.add(Dialogs.Choice("Tab: whole device", R.drawable.ic_root) { openTab(TabKind.ROOT, "Device", "/") })
@@ -871,63 +936,6 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     }
 
     // --- Network servers -------------------------------------------------------------
-
-    private fun openServer(server: Server) {
-        val kind = if (server.protocol == ServerProtocol.SMB) TabKind.SMB else TabKind.NET
-        openTab(kind, server.name, server.path)
-    }
-
-    private fun isServerConnected(server: Server): Boolean = when {
-        server.protocol == ServerProtocol.SMB -> SmbFs.isConnected(server.id)
-        server.protocol == ServerProtocol.SFTP -> SftpFs.isConnected(server.id)
-        server.protocol.isFtp -> FtpFs.isConnected(server.id)
-        else -> WebDavFs.isConnected(server.id)
-    }
-
-    private fun disconnectServer(server: Server) = forgetNetwork(server.id)
-
-    private fun forgetNetwork(serverId: String) {
-        SmbFs.forget(serverId)
-        SftpFs.forget(serverId)
-        FtpFs.forget(serverId)
-        WebDavFs.forget(serverId)
-    }
-
-    private fun serverMenu(server: Server) {
-        val choices = mutableListOf(
-            Dialogs.Choice("Open", R.drawable.ic_server) { openServer(server) },
-            Dialogs.Choice("Edit", R.drawable.ic_edit) { editServer(server) },
-        )
-        if (isServerConnected(server)) {
-            choices.add(Dialogs.Choice("Disconnect", R.drawable.ic_eject) {
-                background({ disconnectServer(server) }) {
-                    toast("Disconnected ${server.name}")
-                    buildDrawer()
-                }
-            })
-        }
-        choices.add(Dialogs.Choice("Forget", R.drawable.ic_delete) {
-            Dialogs.confirm(this, "Forget server", "Forget ${server.name}?") {
-                Store.saveServers(Store.savedServers().filter { it.id != server.id })
-                background({ forgetNetwork(server.id) }) { buildDrawer() }
-            }
-        })
-        Dialogs.choose(this, server.name, choices)
-    }
-
-    private fun servers() {
-        val saved = Store.savedServers()
-        if (saved.isEmpty()) {
-            newServer()
-            return
-        }
-        val choices = saved.map { server ->
-            Dialogs.Choice("${server.name} (${server.protocol.label})", R.drawable.ic_server) {
-                serverMenu(server)
-            }
-        } + Dialogs.Choice("Connect to server", R.drawable.ic_add) { newServer() }
-        Dialogs.choose(this, "Network", choices)
-    }
 
     private fun newServer() = editServer(null)
 
@@ -1011,83 +1019,9 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         null
     }
 
-    private fun askSftpInteractive(
-        serverName: String,
-        instructions: String,
-        prompts: List<Pair<String, Boolean>>,
-    ): List<String>? {
-        val latch = CountDownLatch(1)
-        pendingAuthLatches.add(latch)
-        var answers: List<String>? = null
-        runOnUiThread {
-            if (isFinishing || isDestroyed) {
-                latch.countDown()
-                return@runOnUiThread
-            }
-            val viewsList = mutableListOf<View>()
-            val inputs = mutableListOf<com.google.android.material.textfield.TextInputEditText>()
-            if (instructions.isNotBlank()) {
-                viewsList.add(TextView(this).apply { text = instructions })
-            }
-            prompts.forEach { (prompt, echo) ->
-                val (v, input) = Dialogs.field(this, prompt.ifBlank { "Code / response" }, "", password = !echo)
-                viewsList.add(v)
-                inputs.add(input)
-            }
-            val box = Dialogs.column(this, *viewsList.toTypedArray())
-            Dialogs.builder(this)
-                .setTitle("Sign in to $serverName")
-                .setView(android.widget.ScrollView(this).apply { addView(box) })
-                .setPositiveButton("Continue") { _, _ ->
-                    answers = inputs.map { it.text?.toString().orEmpty() }
-                    latch.countDown()
-                }
-                .setNegativeButton("Cancel") { _, _ ->
-                    answers = null
-                    latch.countDown()
-                }
-                .setOnCancelListener {
-                    answers = null
-                    latch.countDown()
-                }
-                .show()
-        }
-        try {
-            if (!latch.await(120, TimeUnit.SECONDS)) return null
-        } finally {
-            pendingAuthLatches.remove(latch)
-        }
-        return answers
-    }
-
-    private fun askHostKey(tab: Tab, error: HostKeyUnknown) {
-        val msg = "First time connecting to ${error.host}.\n\n" +
-            "Algorithm: ${error.algorithm}\nFingerprint:\n${error.fingerprint}\n\n" +
-            "Only trust this key if it matches your server."
-        Dialogs.builder(this)
-            .setTitle("Trust SSH host key?")
-            .setMessage(msg)
-            .setPositiveButton("Trust & connect") { _, _ ->
-                val updated = Store.savedServers().map {
-                    if (it.id == error.serverId && it.host == error.host) it.copy(hostFingerprint = error.fingerprint) else it
-                }
-                Store.saveServers(updated)
-                background({ forgetNetwork(error.serverId) }) {
-                    if (!isFinishing && !isDestroyed) load(tab)
-                }
-            }
-            .setNegativeButton("Cancel") { _, _ ->
-                tab.problem = LoadProblem.FAILED
-                tab.message = "SSH host key was not trusted."
-                holders[tab.id]?.show()
-            }
-            .show()
-    }
-
     override fun onDestroy() {
         SftpFs.promptHandler = null
-        pendingAuthLatches.forEach { it.countDown() }
-        pendingAuthLatches.clear()
+        network.releaseLatches()
         super.onDestroy()
     }
 
@@ -1100,7 +1034,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     // --- Browsing --------------------------------------------------------------------
 
     fun navigate(tab: Tab, path: String, remember: Boolean = true) {
-        holders[tab.id]?.savePosition()
+        pages.savePosition(tab.id)
         if (remember) tab.history.addLast(tab.path)
         tab.path = path
         tab.selected.clear()
@@ -1127,7 +1061,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             background({ found.mapNotNull { Fs.of(it.path).stat(it.path) } }) { result ->
                 tab.entries = arrange(tab, result.getOrDefault(found), parent = false)
                 tab.loadedPath = tab.path
-                holders[tab.id]?.show()
+                pages.show(tab.id)
                 updateChrome()
             }
             return
@@ -1136,14 +1070,14 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         val generation = ++tab.generation
         tab.loading = !quiet || tab.loadedPath != path
         tab.problem = LoadProblem.NONE
-        holders[tab.id]?.show()
+        pages.show(tab.id)
         if (Paths.isLocal(path) && isShared(path) && !hasStorageAccess() && !Root.granted) {
             tab.loading = false
             tab.problem = LoadProblem.NEEDS_ACCESS
             tab.message = "Root Files needs the \"All files\" permission to show this folder"
             tab.entries = emptyList()
             tab.loadedPath = null
-            holders[tab.id]?.show()
+            pages.show(tab.id)
             return
         }
         background({ Fs.of(path).list(path) }) { result ->
@@ -1154,8 +1088,8 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                     tab.entries = arrange(tab, list, parent = Paths.parent(path) != null)
                     tab.selected.retainAll(tab.entries.map { it.path }.toSet())
                     tab.loadedPath = path
-                    holders[tab.id]?.show()
-                    holders[tab.id]?.restorePosition()
+                    pages.show(tab.id)
+                    pages.restorePosition(tab.id)
                 },
                 { error ->
                     tab.entries = Paths.parent(path)?.let { listOf(FileEntry.parent(it)) } ?: emptyList()
@@ -1164,8 +1098,13 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                     val shizukuState = ShizukuAccess.state()
                     when {
                         error is PasswordRequired -> askPassword(tab, error.archive)
-                        error is HostKeyUnknown -> askHostKey(tab, error)
+                        error is HostKeyUnknown -> network.askHostKey(tab, error)
                         error is HostKeyChanged -> {
+                            tab.problem = LoadProblem.FAILED
+                            tab.message = error.message.orEmpty()
+                        }
+                        error is TlsCertUnknown -> network.askTlsCert(tab, error)
+                        error is TlsCertChanged -> {
                             tab.problem = LoadProblem.FAILED
                             tab.message = error.message.orEmpty()
                         }
@@ -1193,7 +1132,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
                             tab.message = "Could not list the files.\n\n${error.message.orEmpty()}"
                         }
                     }
-                    holders[tab.id]?.show()
+                    pages.show(tab.id)
                 },
             )
             updateChrome()
@@ -1289,7 +1228,7 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
     private fun toggle(tab: Tab, entry: FileEntry) {
         if (entry.isParent) return
         if (!tab.selected.remove(entry.path)) tab.selected.add(entry.path)
-        holders[tab.id]?.refreshRows()
+        pages.refreshRows(tab.id)
         updateChrome()
     }
 
@@ -1297,14 +1236,14 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
         val all = tab.entries.filterNot { it.isParent }.map { it.path }
         // a second press clears the selection
         if (tab.selected.size == all.size) tab.selected.clear() else tab.selected.addAll(all)
-        holders[tab.id]?.refreshRows()
+        pages.refreshRows(tab.id)
         updateChrome()
     }
 
     fun clearSelection() {
         val tab = Session.tab ?: return
         tab.selected.clear()
-        holders[tab.id]?.refreshRows()
+        pages.refreshRows(tab.id)
         updateChrome()
     }
 
@@ -1512,116 +1451,6 @@ class MainActivity : BaseActivity(), FileAdapter.Events {
             .setPositiveButton("Show me") { _, _ -> openPath(folder) }
             .setNegativeButton("Not now", null)
             .show()
-    }
-
-    // --- Pages -----------------------------------------------------------------------
-
-    private inner class PageHolder(val page: PageBrowserBinding) : RecyclerView.ViewHolder(page.root) {
-        var tab: Tab? = null
-        private var adapter: FileAdapter? = null
-
-        init {
-            page.list.itemAnimator = null
-            page.refresh.setOnRefreshListener { tab?.let { load(it, quiet = true) } }
-            page.action.setOnClickListener {
-                val tab = tab ?: return@setOnClickListener
-                when (tab.problem) {
-                    LoadProblem.NEEDS_ACCESS -> grantStorageAccess()
-                    LoadProblem.NEEDS_ROOT -> startRoot()
-                    LoadProblem.NEEDS_SHIZUKU -> retryShizuku(tab)
-                    else -> load(tab)
-                }
-            }
-            page.secondaryAction.setOnClickListener {
-                ShizukuAccess.launchIntent(this@MainActivity)?.let { startActivity(it) }
-            }
-        }
-
-        fun bind(tab: Tab) {
-            this.tab = tab
-            adapter = FileAdapter(tab, this@MainActivity)
-            page.list.layoutManager = null
-            page.list.adapter = adapter
-            show()
-        }
-
-        private fun applyLayout() {
-            val tab = tab ?: return
-            val mode = tab.viewMode()
-            val columns = if (mode.isGrid) (resources.configuration.screenWidthDp / mode.cell).coerceAtLeast(2) else 1
-            val manager = page.list.layoutManager
-            val fits = if (mode.isGrid) (manager as? GridLayoutManager)?.spanCount == columns
-            else manager != null && manager !is GridLayoutManager
-            if (!fits) {
-                page.list.layoutManager =
-                    if (mode.isGrid) GridLayoutManager(this@MainActivity, columns) else LinearLayoutManager(this@MainActivity)
-            }
-        }
-
-        @android.annotation.SuppressLint("NotifyDataSetChanged")
-        fun show() {
-            val tab = tab ?: return
-            adapter?.mode = tab.viewMode()
-            applyLayout()
-            adapter?.notifyDataSetChanged()
-            page.refresh.isRefreshing = false
-            page.progress.isVisible = tab.loading && tab.entries.isEmpty()
-            val empty = !tab.loading && tab.entries.isEmpty() && tab.kind == TabKind.SEARCH
-            page.notice.isVisible = tab.problem != LoadProblem.NONE || empty
-            page.message.text = if (empty) "No matches" else tab.message
-            page.action.isVisible = !empty
-            page.action.text = if (tab.problem == LoadProblem.NEEDS_ACCESS) "Allow access" else "Retry"
-            page.secondaryAction.isVisible = !empty && tab.problem == LoadProblem.NEEDS_SHIZUKU &&
-                ShizukuAccess.launchIntent(this@MainActivity) != null
-            page.secondaryAction.text = "Open Shizuku"
-            // keeps the ".." row clear of the message
-            page.notice.translationY = if (tab.entries.isEmpty()) 0f else dp(40).toFloat()
-        }
-
-        @android.annotation.SuppressLint("NotifyDataSetChanged")
-        fun refreshRows() = adapter?.notifyDataSetChanged()
-
-        fun savePosition() {
-            val tab = tab ?: return
-            val manager = page.list.layoutManager as? LinearLayoutManager ?: return
-            val first = manager.findFirstVisibleItemPosition()
-            val offset = manager.findViewByPosition(first)?.top ?: 0
-            if (first >= 0) tab.positions[tab.path] = first to offset
-        }
-
-        fun restorePosition() {
-            val tab = tab ?: return
-            val (position, offset) = tab.positions.remove(tab.path) ?: return
-            (page.list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(position, offset)
-        }
-    }
-
-    private inner class Pages : RecyclerView.Adapter<PageHolder>() {
-        init {
-            setHasStableIds(true)
-        }
-
-        override fun getItemCount() = Session.tabs.size
-        override fun getItemId(position: Int) = Session.tabs[position].id
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
-            PageHolder(PageBrowserBinding.inflate(LayoutInflater.from(parent.context), parent, false))
-
-        override fun onBindViewHolder(holder: PageHolder, position: Int) {
-            val tab = Session.tabs[position]
-            holders.values.remove(holder)
-            holders[tab.id] = holder
-            holder.bind(tab)
-            if (tab.loadedPath != tab.path && !tab.loading && tab.problem == LoadProblem.NONE) {
-                holder.itemView.post { load(tab) }
-            }
-        }
-
-        override fun onViewAttachedToWindow(holder: PageHolder) {
-            // the pager keeps pages it already built; draw their latest contents
-            holder.tab?.let { holders[it.id] = holder }
-            holder.show()
-        }
     }
 
     companion object {

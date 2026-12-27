@@ -1299,4 +1299,80 @@ class LogicTest {
             storage.deleteRecursively()
         }
     }
+
+    @Test fun tlsTrustPinsSelfSignedAndRejectsChangedCert() {
+        fun fakeCert(bytes: ByteArray, cn: String): java.security.cert.X509Certificate {
+            val now = java.util.Date(1798000000000L)
+            val later = java.util.Date(1829536000000L)
+            val principal = javax.security.auth.x500.X500Principal("CN=$cn")
+            return object : java.security.cert.X509Certificate() {
+                override fun getEncoded(): ByteArray = bytes
+                override fun getSubjectX500Principal() = principal
+                override fun getIssuerX500Principal() = principal
+                override fun getNotBefore() = now
+                override fun getNotAfter() = later
+                override fun checkValidity() {}
+                override fun checkValidity(date: java.util.Date?) {}
+                override fun getVersion() = 3
+                override fun getSerialNumber() = java.math.BigInteger.ONE
+                override fun getIssuerDN() = principal
+                override fun getSubjectDN() = principal
+                override fun getSigAlgName() = "SHA256withRSA"
+                override fun getSigAlgOID() = "1.2.840.113549.1.1.11"
+                override fun getSigAlgParams(): ByteArray? = null
+                override fun getIssuerUniqueID(): BooleanArray? = null
+                override fun getSubjectUniqueID(): BooleanArray? = null
+                override fun getKeyUsage(): BooleanArray? = null
+                override fun getBasicConstraints() = -1
+                override fun getTBSCertificate() = bytes
+                override fun getSignature() = bytes
+                override fun verify(key: java.security.PublicKey?) {}
+                override fun verify(key: java.security.PublicKey?, sigProvider: String?) {}
+                override fun toString() = "FakeCert($cn)"
+                override fun getPublicKey(): java.security.PublicKey = throw UnsupportedOperationException()
+                override fun hasUnsupportedCriticalExtension() = false
+                override fun getCriticalExtensionOIDs(): MutableSet<String>? = null
+                override fun getNonCriticalExtensionOIDs(): MutableSet<String>? = null
+                override fun getExtensionValue(oid: String?): ByteArray? = null
+            }
+        }
+
+        val untrustedDelegate = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) {
+                throw java.security.cert.CertificateException("Trust anchor not found")
+            }
+            override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+        }
+
+        val certA = fakeCert("cert-a".toByteArray(), "localhost")
+        val certB = fakeCert("cert-b".toByteArray(), "localhost")
+        val fpA = com.rootfiles.app.fs.TlsTrust.fingerprint(certA)
+        val fpB = com.rootfiles.app.fs.TlsTrust.fingerprint(certB)
+
+        val unpinned = com.rootfiles.app.data.Server(
+            id = "s1", name = "nas", host = "192.168.0.10", share = "", domain = "", user = "u",
+            password = "p", protocol = com.rootfiles.app.data.ServerProtocol.WEBDAVS, port = 443,
+        )
+        val unknownErr = runCatching {
+            com.rootfiles.app.fs.TlsTrust.trustManager(unpinned, untrustedDelegate).checkServerTrusted(arrayOf(certA), "RSA")
+        }.exceptionOrNull()!!
+        val unwrappedUnknown = com.rootfiles.app.fs.TlsTrust.unwrap(javax.net.ssl.SSLHandshakeException("hs").initCause(unknownErr))
+        assertTrue(unwrappedUnknown is com.rootfiles.app.fs.TlsCertUnknown)
+        val ask = unwrappedUnknown as com.rootfiles.app.fs.TlsCertUnknown
+        assertEquals(fpA, ask.fingerprint)
+        assertTrue(ask.hostnameMismatch)
+
+        val pinned = unpinned.copy(hostFingerprint = fpA)
+        com.rootfiles.app.fs.TlsTrust.trustManager(pinned, untrustedDelegate).checkServerTrusted(arrayOf(certA), "RSA")
+
+        val changedErr = runCatching {
+            com.rootfiles.app.fs.TlsTrust.trustManager(pinned, untrustedDelegate).checkServerTrusted(arrayOf(certB), "RSA")
+        }.exceptionOrNull()!!
+        val unwrappedChanged = com.rootfiles.app.fs.TlsTrust.unwrap(javax.net.ssl.SSLHandshakeException("hs").initCause(changedErr))
+        assertTrue(unwrappedChanged is com.rootfiles.app.fs.TlsCertChanged)
+        val changed = unwrappedChanged as com.rootfiles.app.fs.TlsCertChanged
+        assertEquals(fpA, changed.expected)
+        assertEquals(fpB, changed.actual)
+    }
 }

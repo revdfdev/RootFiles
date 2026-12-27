@@ -26,6 +26,8 @@ import com.rootfiles.app.fs.HostKeyUnknown
 import com.rootfiles.app.fs.NetworkUri
 import com.rootfiles.app.fs.SftpFs
 import com.rootfiles.app.fs.SmbFs
+import com.rootfiles.app.fs.TlsCertUnknown
+import com.rootfiles.app.fs.TlsTrust
 import com.rootfiles.app.fs.WebDavFs
 import com.rootfiles.app.theme.dp
 import com.rootfiles.app.theme.themeColor
@@ -45,6 +47,8 @@ class ServerActivity : PageActivity() {
     private var keyChanged = false
     private var updatingFromUri = false
     private var trustedFingerprint: String? = null
+    private var testedTarget: String? = null
+    private var certRevoked = false
     private val pendingAuthLatches = CopyOnWriteArraySet<CountDownLatch>()
 
     private val pickKeyFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -101,6 +105,12 @@ class ServerActivity : PageActivity() {
         updateVisibility()
 
         views.pickKey.setOnClickListener { pickKeyFile.launch(arrayOf("*/*")) }
+        views.clearCert.setOnClickListener {
+            trustedFingerprint = null
+            testedTarget = null
+            certRevoked = true
+            updateVisibility()
+        }
         views.test.setOnClickListener { testConnection() }
         views.save.setOnClickListener { saveAndConnect() }
     }
@@ -227,6 +237,14 @@ class ServerActivity : PageActivity() {
         views.passwordLayout.isVisible = needsPass
         views.tokenLayout.isVisible = isDav
         views.plainWarning.isVisible = selectedProtocol == ServerProtocol.FTP || selectedProtocol == ServerProtocol.WEBDAV
+        val isTlsProtocol = selectedProtocol == ServerProtocol.FTPS ||
+            selectedProtocol == ServerProtocol.FTPS_IMPLICIT ||
+            selectedProtocol == ServerProtocol.WEBDAVS
+        val pinned = trustedFingerprint?.takeIf { it.isNotEmpty() }
+        views.certRow.isVisible = isTlsProtocol && pinned != null
+        if (pinned != null) {
+            views.certStatus.text = "Pinned certificate: $pinned"
+        }
     }
 
     private fun buildServer(id: String): Server? {
@@ -259,9 +277,10 @@ class ServerActivity : PageActivity() {
         val defaultLabel = shareName.ifEmpty { address }
         val prev = editing
         val hostChanged = prev != null && (prev.host != address || prev.port != portNumber || prev.protocol != selectedProtocol)
+        val targetKey = "${selectedProtocol.name}:$address:$portNumber"
         val fp = when {
-            !trustedFingerprint.isNullOrEmpty() && !hostChanged -> trustedFingerprint.orEmpty()
-            hostChanged -> ""
+            !trustedFingerprint.isNullOrEmpty() && (testedTarget == targetKey || !hostChanged) -> trustedFingerprint.orEmpty()
+            hostChanged || certRevoked -> ""
             else -> prev?.hostFingerprint.orEmpty()
         }
         return Server(
@@ -298,22 +317,41 @@ class ServerActivity : PageActivity() {
             result.fold(
                 { count -> showStatus("Connected ($count items)", error = false) },
                 { err ->
-                    if (err is HostKeyUnknown) {
-                        Dialogs.builder(this)
-                            .setTitle("Trust SSH host key?")
-                            .setMessage("Algorithm: ${err.algorithm}\nFingerprint:\n${err.fingerprint}\n\nTrust this key and test again?")
-                            .setPositiveButton("Trust & test") { _, _ ->
-                                trustedFingerprint = err.fingerprint
-                                testConnection()
-                            }
-                            .setNegativeButton("Cancel") { _, _ -> showStatus("Host key not trusted", error = true) }
-                            .show()
-                    } else {
-                        showStatus(friendlyError(err), error = true)
+                    when (err) {
+                        is HostKeyUnknown -> promptTrust(
+                            title = "Trust SSH host key?",
+                            message = "Algorithm: ${err.algorithm}\nFingerprint:\n${err.fingerprint}\n\nTrust this key and test again?",
+                            cancelStatus = "Host key not trusted",
+                            fingerprint = err.fingerprint,
+                        )
+                        is TlsCertUnknown -> promptTrust(
+                            title = "Trust server certificate?",
+                            message = "${TlsTrust.describe(err)}\n\nTrust this certificate and test again?",
+                            cancelStatus = "Certificate not trusted",
+                            fingerprint = err.fingerprint,
+                        )
+                        else -> showStatus(friendlyError(err), error = true)
                     }
                 },
             )
         }
+    }
+
+    private fun promptTrust(title: String, message: String, cancelStatus: String, fingerprint: String) {
+        Dialogs.builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Trust & test") { _, _ ->
+                val address = views.host.text?.toString()?.trim().orEmpty()
+                val portNumber = views.port.text?.toString()?.trim()?.toIntOrNull()
+                trustedFingerprint = fingerprint
+                testedTarget = "${selectedProtocol.name}:$address:$portNumber"
+                certRevoked = false
+                updateVisibility()
+                testConnection()
+            }
+            .setNegativeButton("Cancel") { _, _ -> showStatus(cancelStatus, error = true) }
+            .show()
     }
 
     private fun saveAndConnect() {

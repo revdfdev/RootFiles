@@ -13,7 +13,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.core.widget.ImageViewCompat
-import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.rootfiles.app.R
 import com.rootfiles.app.theme.dp
 import com.rootfiles.app.theme.themeColor
@@ -28,6 +27,7 @@ class DrawerMenu(private val box: LinearLayout, private val close: () -> Unit) {
         val name: String,
         val icon: Int,
         val detail: String? = null,
+        val active: Boolean = false,
         val actionIcon: Int? = null,
         val actionLabel: String? = null,
         val onAction: (() -> Unit)? = null,
@@ -69,41 +69,55 @@ class DrawerMenu(private val box: LinearLayout, private val close: () -> Unit) {
         setMargins(context.dp(sides), context.dp(top), context.dp(sides), 0)
     }
 
-    /** The app's name, what it is allowed to do, and how full the storage is. */
-    fun header(access: String, onAccess: () -> Unit, used: Long, total: Long, space: String) {
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(context.themeColor(R.attr.rfSelected))
-            setPadding(context.dp(16), context.dp(14), context.dp(16), context.dp(16))
+    /** Compact header with title, access level, and quick icon actions. */
+    fun header(
+        access: String,
+        onAccess: () -> Unit,
+        space: String,
+        actions: List<Item>,
+    ) {
+        val topRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(context.dp(20), context.dp(16), context.dp(10), context.dp(10))
         }
-        card.addView(text(context.getString(R.string.app_name), 22f, strong, bold = true))
-        card.addView(
-            text("$access  ›", 13f, primary, bold = true).apply {
+        val titleBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        titleBox.addView(text(context.getString(R.string.app_name), 19f, strong, bold = true))
+        titleBox.addView(
+            text("$access  ›", 12f, primary, bold = true).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                minHeight = context.dp(40)
+                minHeight = context.dp(28)
                 onTap(onAccess)
             },
             LinearLayout.LayoutParams(-2, -2),
         )
-        if (total > 0) {
-            card.addView(
-                LinearProgressIndicator(context).apply {
-                    trackThickness = context.dp(8)
-                    trackCornerRadius = context.dp(4)
-                    trackColor = context.themeColor(R.attr.rfBorder)
-                    setIndicatorColor(primary)
-                    max = 1000
-                    progress = (used * 1000 / total).toInt()
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(6) },
-            )
-            card.addView(
-                text(space, 12f, soft),
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = context.dp(8) },
-            )
+        titleBox.addView(text(space, 11f, soft))
+        topRow.addView(titleBox, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.forEach { action ->
+            val iconButton = ImageButton(context).apply {
+                setImageResource(action.icon)
+                ImageViewCompat.setImageTintList(this, ColorStateList.valueOf(strong))
+                setBackgroundResource(R.drawable.bg_row)
+                contentDescription = action.name
+                setPadding(context.dp(8), context.dp(8), context.dp(8), context.dp(8))
+                onTap(action.run)
+            }
+            topRow.addView(iconButton, LinearLayout.LayoutParams(context.dp(40), context.dp(40)))
         }
-        box.addView(card, wide(top = 12))
+        box.addView(topRow)
+        divider()
+    }
+
+    fun divider() {
+        box.addView(
+            View(context).apply { setBackgroundColor(context.themeColor(R.attr.rfBorder)) },
+            LinearLayout.LayoutParams(-1, context.dp(1)).apply {
+                topMargin = context.dp(6)
+                bottomMargin = context.dp(6)
+            },
+        )
     }
 
     /** A symbol over a word, used for the tiles and the bottom row. */
@@ -134,19 +148,30 @@ class DrawerMenu(private val box: LinearLayout, private val close: () -> Unit) {
         box.addView(row, wide(top = 12, sides = 8))
     }
 
-    fun section(title: String, items: List<Item>) {
-        box.addView(
-            text(title.uppercase(), 11f, soft, bold = true).apply { letterSpacing = 0.08f },
-            wide(top = 18, sides = 20),
-        )
+    fun section(title: String?, items: List<Item>) {
+        if (!title.isNullOrEmpty()) {
+            box.addView(
+                text(title.uppercase(), 11f, soft, bold = true).apply { letterSpacing = 0.08f },
+                wide(top = 14, sides = 22),
+            )
+        }
         items.forEach { item ->
             val row = LayoutInflater.from(context).inflate(R.layout.item_drawer, box, false)
+            if (item.active) {
+                row.background = rounded(context.themeColor(R.attr.rfSelected))
+            }
             row.findViewById<ImageView>(R.id.icon).apply {
                 setImageResource(item.icon)
-                ImageViewCompat.setImageTintList(this, ColorStateList.valueOf(primary))
-                background = rounded(context.themeColor(R.attr.rfSelected))
+                ImageViewCompat.setImageTintList(
+                    this,
+                    ColorStateList.valueOf(if (item.active) primary else soft),
+                )
             }
-            row.findViewById<TextView>(R.id.name).text = item.name
+            row.findViewById<TextView>(R.id.name).apply {
+                text = item.name
+                setTextColor(if (item.active) primary else strong)
+                setTypeface(typeface, if (item.active) Typeface.BOLD else Typeface.NORMAL)
+            }
             row.findViewById<TextView>(R.id.detail).apply {
                 text = item.detail
                 isVisible = item.detail != null

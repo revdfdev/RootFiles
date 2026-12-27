@@ -24,6 +24,11 @@ Free software under **GPL-3.0-or-later**.
 Signing certificate SHA-256, to verify any APK you install:
 `39:D5:33:D4:93:1A:0E:B4:34:4E:DE:B5:F9:08:82:B4:A0:9E:93:3F:E9:74:A3:60:D4:AC:AC:D8:FB:C5:09:86`
 
+## What's new in 1.3.2
+
+- **Self-signed TLS trust (FTPS & WebDAV HTTPS):** inspect certificate details (subject, issuer, validity, SHA-256 fingerprint) before trusting, block changed certificates, and revoke pins from **Edit server**.
+- **Nautilus/Nemo-style sidebar:** compact header, single-line rows with active highlight, quick folders (`Downloads`, `Documents`, `Pictures`, `Music`, `Movies`), and **Pin to sidebar** for any folder (with confirmation before removing).
+
 ## What's new in 1.3.1
 
 - **Smaller release APKs:** enabled R8 code and resource shrinking, stripped unused BouncyCastle PQC/message resources, and trimmed intermediate weights from bundled Fira Code and Ubuntu fonts — cutting APK sizes roughly in half (`9–10 MB` per-ABI, `16 MB` universal).
