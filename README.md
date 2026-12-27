@@ -152,6 +152,8 @@ Release signing and store steps are in [RELEASING.md](RELEASING.md).
 
 Issues and pull requests are welcome. Contribute only code you wrote or code licensed compatibly with GPL-3.0-or-later.
 
+The application code is written by hand in Android Studio and tested on real devices; AI tools are used only to help with documentation, release notes, automation tests, and review/test checklists.
+
 ## Licence
 
 Copyright (C) 2026 the Root Files authors.
